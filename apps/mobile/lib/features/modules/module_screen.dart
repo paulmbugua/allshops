@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'print_centre.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:image_picker/image_picker.dart';
 import '../../app.dart';
@@ -195,7 +196,7 @@ class _ModuleScreenState extends ConsumerState<ModuleScreen> {
   }
 
   Future<void> _create() async {
-    final created = await showModalBottomSheet<bool>(
+    await showModalBottomSheet<bool>(
       context: context,
       isScrollControlled: true,
       showDragHandle: true,
@@ -205,7 +206,7 @@ class _ModuleScreenState extends ConsumerState<ModuleScreen> {
         organizationId: widget.membership.organizationId,
       ),
     );
-    if (created == true && mounted) setState(_reload);
+    if (mounted) setState(_reload);
   }
 }
 
@@ -423,6 +424,26 @@ class _RecordSheetState extends ConsumerState<_RecordSheet> {
                   ),
                 ),
               ),
+            if (widget.config.path == 'sales' &&
+                widget.record['status'] == 'COMPLETED' &&
+                widget.recordId != null &&
+                widget.membership.hasPermission('receipt.print'))
+              OutlinedButton.icon(
+                icon: const Icon(Icons.picture_as_pdf_outlined),
+                label: const Text('Preview or print receipt'),
+                onPressed: () => Navigator.push(
+                  context,
+                  MaterialPageRoute(
+                    builder: (_) => PdfDocumentScreen(
+                      api: ref.read(apiProvider),
+                      path: '${widget.base}/${widget.recordId}/receipt/pdf',
+                      title:
+                          widget.record['invoiceNumber']?.toString() ??
+                          'Receipt',
+                    ),
+                  ),
+                ),
+              ),
             if (canEdit)
               OutlinedButton.icon(
                 onPressed: busy ? null : _edit,
@@ -538,13 +559,18 @@ class _CreateSheet extends ConsumerStatefulWidget {
 }
 
 class _CreateSheetState extends ConsumerState<_CreateSheet> {
-  final formKey = GlobalKey<FormState>();
+  var formKey = GlobalKey<FormState>();
   final values = <String, dynamic>{};
   final referenceOptions = <String, List<Map<String, dynamic>>>{};
   bool busy = false;
   bool loadingOptions = false;
   String? error;
   XFile? pickedImage;
+  bool savedAny = false;
+  String? success;
+  String? selectedDescription;
+  bool get canAddAnother =>
+      !widget.editing && ['products', 'suppliers'].contains(widget.config.path);
   @override
   void initState() {
     super.initState();
@@ -633,13 +659,18 @@ class _CreateSheetState extends ConsumerState<_CreateSheet> {
                     ),
                   ),
                 ),
+              if (success != null)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 12),
+                  child: Text(success!),
+                ),
               FilledButton.icon(
                 style: FilledButton.styleFrom(
                   backgroundColor: widget.config.color,
                   foregroundColor: Colors.white,
                   padding: const EdgeInsets.all(16),
                 ),
-                onPressed: busy ? null : _submit,
+                onPressed: busy ? null : () => _submit(),
                 icon: busy
                     ? const SizedBox.square(
                         dimension: 18,
@@ -648,6 +679,17 @@ class _CreateSheetState extends ConsumerState<_CreateSheet> {
                     : const Icon(Icons.check_rounded),
                 label: const Text('Save'),
               ),
+              if (canAddAnother)
+                OutlinedButton.icon(
+                  onPressed: busy ? null : () => _submit(addAnother: true),
+                  icon: const Icon(Icons.add),
+                  label: const Text('Save & add another'),
+                ),
+              if (savedAny)
+                TextButton(
+                  onPressed: busy ? null : () => Navigator.pop(context, true),
+                  child: const Text('Done'),
+                ),
             ],
           ),
         ),
@@ -655,6 +697,68 @@ class _CreateSheetState extends ConsumerState<_CreateSheet> {
     ),
   );
   Widget _field(FormFieldSpec field) {
+    final descriptions = switch (widget.config.path) {
+      'categories' => [
+        'Food and groceries',
+        'Drinks and beverages',
+        'Household and cleaning supplies',
+        'Personal care and hygiene',
+        'General merchandise',
+      ],
+      'brands' => [
+        'Food and beverage brand',
+        'Household and cleaning brand',
+        'Personal care brand',
+        'Store brand',
+        'General merchandise brand',
+      ],
+      _ => <String>[],
+    };
+    if (!widget.editing &&
+        field.key == 'description' &&
+        descriptions.isNotEmpty) {
+      return Padding(
+        padding: const EdgeInsets.only(bottom: 12),
+        child: Column(
+          children: [
+            DropdownButtonFormField<String>(
+              initialValue: selectedDescription,
+              isExpanded: true,
+              decoration: const InputDecoration(labelText: 'Description'),
+              items: ['', ...descriptions, 'Other (custom description)']
+                  .map(
+                    (item) => DropdownMenuItem(
+                      value: item,
+                      child: Text(
+                        item.isEmpty ? 'No description' : item,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                  )
+                  .toList(),
+              onChanged: (value) => setState(() {
+                selectedDescription = value;
+                values.remove('description');
+                if (value != null && descriptions.contains(value)) {
+                  values['description'] = value;
+                }
+              }),
+            ),
+            if (selectedDescription == 'Other (custom description)')
+              TextFormField(
+                maxLength: 500,
+                decoration: const InputDecoration(
+                  labelText: 'Custom description',
+                ),
+                validator: (v) => v == null || v.trim().isEmpty
+                    ? 'Enter a description'
+                    : null,
+                onSaved: (v) => values['description'] = v!.trim(),
+              ),
+          ],
+        ),
+      );
+    }
     if (field.kind == FieldKind.image) {
       final existing = values[field.key]?.toString();
       return Padding(
@@ -860,12 +964,13 @@ class _CreateSheetState extends ConsumerState<_CreateSheet> {
     return null;
   }
 
-  Future<void> _submit() async {
+  Future<void> _submit({bool addAnother = false}) async {
     if (!formKey.currentState!.validate()) return;
     formKey.currentState!.save();
     setState(() {
       busy = true;
       error = null;
+      success = null;
     });
     try {
       final payload = Map<String, dynamic>.from(values);
@@ -902,7 +1007,22 @@ class _CreateSheetState extends ConsumerState<_CreateSheet> {
               );
         }
       }
-      if (mounted) Navigator.pop(context, true);
+      if (!mounted) return;
+      if (!addAnother) {
+        Navigator.pop(context, true);
+      } else {
+        setState(() {
+          busy = false;
+          savedAny = true;
+          success = 'Saved. Add another record below.';
+          formKey = GlobalKey<FormState>();
+          values.clear();
+          for (final field in widget.config.createFields) {
+            if (field.initial != null) values[field.key] = field.initial;
+          }
+          pickedImage = null;
+        });
+      }
     } catch (e) {
       if (mounted) {
         setState(() {

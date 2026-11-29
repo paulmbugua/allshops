@@ -1,14 +1,58 @@
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
+import 'package:pdf/pdf.dart';
+import 'package:pdf/widgets.dart' as pdf;
 import 'package:uuid/uuid.dart';
 
 import '../../core/api_client.dart';
+import '../modules/print_centre.dart';
+import 'payment_followup.dart';
 
 const stages = ['PLACED', 'IN_PROGRESS', 'READY', 'FULFILLED'];
 
 String orderMoney(Object? minor) =>
     'Ksh ${((minor as num? ?? 0) / 100).toStringAsFixed(2)}';
+
+void openOrderTicket(
+  BuildContext context,
+  Map<String, dynamic> order,
+  Map<String, dynamic> profiles,
+) {
+  final profile = profiles[order['orderCategory']] as Map<String, dynamic>?;
+  final workflow = profile?['workflow'] as Map<String, dynamic>?;
+  final label = workflow?['ticket']?.toString() ?? 'Order ticket';
+  final id = (order['id'] as String).split('-').first.toUpperCase();
+  final document = pdf.Document();
+  document.addPage(
+    pdf.MultiPage(
+      pageFormat: PdfPageFormat.a4,
+      build: (_) => [
+        pdf.Header(level: 0, child: pdf.Text('$label #$id')),
+        pdf.Text('${order['orderReference']} - ${order['orderChannel']}'),
+        pdf.Text((order['branch'] as Map?)?['name']?.toString() ?? ''),
+        pdf.SizedBox(height: 12),
+        for (final item in (order['items'] as List))
+          pdf.Bullet(
+            text:
+                '${item['quantity']} x ${item['productNameSnapshot']}${item['variantNameSnapshot'] == null ? '' : ' / ${item['variantNameSnapshot']}'}',
+          ),
+        if (order['notes'] != null) pdf.Text(order['notes'].toString()),
+        pdf.Divider(),
+        pdf.Text('Internal order ticket. Payment receipt issued at checkout.'),
+      ],
+    ),
+  );
+  Navigator.push(
+    context,
+    MaterialPageRoute(
+      builder: (_) => PdfDocumentScreen.generated(
+        document: document.save(),
+        title: '$label-$id',
+      ),
+    ),
+  );
+}
 
 Future<Map<String, String>?> captureOrderDetails(
   BuildContext context,
@@ -389,62 +433,24 @@ class _PosOrdersScreenState extends State<PosOrdersScreen> {
               ),
               if ((paid['changeMinor'] as int? ?? 0) > 0)
                 Text('Change due ${orderMoney(paid['changeMinor'])}'),
-              if (widget.canReceipt)
-                TextButton(
-                  onPressed: busy
-                      ? null
-                      : () => run(() async {
-                          final receipt = await widget.api
-                              .get<Map<String, dynamic>>(
-                                '$base/sales/${paid['id']}/receipt',
-                              );
-                          if (!context.mounted) return;
-                          await showDialog<void>(
-                            context: context,
-                            builder: (dialogContext) => AlertDialog(
-                              title: Text(
-                                'Receipt ${receipt['invoiceNumber']}',
-                              ),
-                              content: SingleChildScrollView(
-                                child: Column(
-                                  mainAxisSize: MainAxisSize.min,
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Text(
-                                      (receipt['organization'] as Map?)?['name']
-                                              ?.toString() ??
-                                          '',
-                                    ),
-                                    if ((receipt['branch']
-                                            as Map?)?['address'] !=
-                                        null)
-                                      Text(
-                                        '${(receipt['branch'] as Map)['address']}',
-                                      ),
-                                    if (receipt['kraPin'] != null)
-                                      Text('KRA PIN ${receipt['kraPin']}'),
-                                    for (final line
-                                        in (receipt['items'] as List))
-                                      Text(
-                                        '${line['quantity']} × ${line['productNameSnapshot']} · ${orderMoney(line['totalMinor'])}',
-                                      ),
-                                    Text(
-                                      'Paid ${orderMoney(receipt['paidMinor'])}',
-                                    ),
-                                  ],
-                                ),
-                              ),
-                              actions: [
-                                TextButton(
-                                  onPressed: () => Navigator.pop(dialogContext),
-                                  child: const Text('Done'),
-                                ),
-                              ],
-                            ),
-                          );
-                        }),
-                  child: const Text('View receipt'),
-                ),
+              OutlinedButton.icon(
+                onPressed: busy
+                    ? null
+                    : () => Navigator.push(
+                        context,
+                        MaterialPageRoute(
+                          builder: (_) => SaleCompleteScreen(
+                            api: widget.api,
+                            base: base,
+                            result: (sale: paid, payer: null, fromCart: false),
+                            canPrint: widget.canReceipt,
+                            canAward: widget.canPay,
+                          ),
+                        ),
+                      ),
+                icon: const Icon(Icons.receipt_long_outlined),
+                label: const Text('Receipt and loyalty'),
+              ),
               FilledButton(
                 onPressed: busy
                     ? null
@@ -472,6 +478,12 @@ class _PosOrdersScreenState extends State<PosOrdersScreen> {
                 '${order['orderChannel']} · ${stage < 0 ? '' : stepLabels(order)[stage]}',
               ),
               if (order['notes'] != null) Text(order['notes'].toString()),
+              OutlinedButton.icon(
+                onPressed: () =>
+                    openOrderTicket(context, order, widget.profiles),
+                icon: const Icon(Icons.print_outlined),
+                label: const Text('Preview or print ticket'),
+              ),
               for (final item in (order['items'] as List))
                 ListTile(
                   title: Text(item['productNameSnapshot'].toString()),

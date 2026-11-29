@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../modules/print_centre.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 import 'package:uuid/uuid.dart';
@@ -836,6 +837,21 @@ class _PurchaseDetailScreenState extends ConsumerState<PurchaseDetailScreen> {
           style: const TextStyle(fontWeight: FontWeight.w900),
         ),
         actions: [
+          if (row != null)
+            IconButton(
+              tooltip: 'Preview or print purchase PDF',
+              icon: const Icon(Icons.picture_as_pdf_outlined),
+              onPressed: () => Navigator.push(
+                context,
+                MaterialPageRoute(
+                  builder: (_) => PdfDocumentScreen(
+                    api: ref.read(apiProvider),
+                    path: '${widget.base}/purchases/${widget.purchaseId}/pdf',
+                    title: row['purchaseNumber']?.toString() ?? 'Purchase',
+                  ),
+                ),
+              ),
+            ),
           IconButton(
             onPressed: loading ? null : _load,
             icon: const Icon(Icons.refresh_rounded),

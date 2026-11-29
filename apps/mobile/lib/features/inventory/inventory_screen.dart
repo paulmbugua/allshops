@@ -315,6 +315,7 @@ class _AdjustmentSheetState extends ConsumerState<_AdjustmentSheet> {
   String? branch, location, product, variant;
   String operation = 'IN';
   final quantity = TextEditingController(), reason = TextEditingController();
+  String? reasonChoice;
   bool busy = false;
   String? error;
   @override
@@ -436,7 +437,11 @@ class _AdjustmentSheetState extends ConsumerState<_AdjustmentSheet> {
                     ),
                   ],
                 ],
-                onChanged: (v) => setState(() => operation = v ?? 'IN'),
+                onChanged: (v) => setState(() {
+                  operation = v ?? 'IN';
+                  reasonChoice = null;
+                  reason.clear();
+                }),
               ),
               const SizedBox(height: 10),
               TextField(
@@ -448,10 +453,42 @@ class _AdjustmentSheetState extends ConsumerState<_AdjustmentSheet> {
                 onChanged: (_) => setState(() {}),
               ),
               const SizedBox(height: 10),
-              TextField(
-                controller: reason,
-                decoration: const InputDecoration(labelText: 'Reason'),
-              ),
+              if (operation != 'OPENING')
+                DropdownButtonFormField<String>(
+                  key: ValueKey(operation),
+                  isExpanded: true,
+                  initialValue: reasonChoice,
+                  decoration: const InputDecoration(labelText: 'Reason'),
+                  items:
+                      [
+                            'Stock count correction',
+                            if (operation == 'IN') 'Found stock',
+                            if (operation == 'OUT') ...[
+                              'Damaged or expired',
+                              'Lost or missing',
+                            ],
+                            'Other',
+                          ]
+                          .map(
+                            (value) => DropdownMenuItem(
+                              value: value,
+                              child: Text(value),
+                            ),
+                          )
+                          .toList(),
+                  onChanged: (value) => setState(() {
+                    reasonChoice = value;
+                    reason.clear();
+                  }),
+                ),
+              if (reasonChoice == 'Other')
+                TextField(
+                  controller: reason,
+                  maxLength: 500,
+                  decoration: const InputDecoration(
+                    labelText: 'Explain adjustment',
+                  ),
+                ),
               Container(
                 margin: const EdgeInsets.symmetric(vertical: 14),
                 padding: const EdgeInsets.all(14),
@@ -523,7 +560,12 @@ class _AdjustmentSheetState extends ConsumerState<_AdjustmentSheet> {
       );
       return;
     }
-    if (operation != 'OPENING' && reason.text.trim().isEmpty) {
+    final movementReason = operation == 'OPENING'
+        ? 'Opening stock'
+        : reasonChoice == 'Other'
+        ? reason.text.trim()
+        : reasonChoice ?? '';
+    if (movementReason.isEmpty) {
       setState(() => error = 'A reason is required for adjustments.');
       return;
     }
@@ -542,7 +584,7 @@ class _AdjustmentSheetState extends ConsumerState<_AdjustmentSheet> {
               'variantId': variant,
               'quantity': amount.toString(),
               if (!opening) 'direction': operation,
-              'reason': reason.text.trim().isEmpty ? null : reason.text.trim(),
+              'reason': movementReason,
               if (opening) 'unitCostMinor': null,
             },
           );

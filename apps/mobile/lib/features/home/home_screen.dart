@@ -8,6 +8,7 @@ import '../business/business_details_screen.dart';
 import '../modules/module_config.dart';
 import '../modules/module_screen.dart';
 import '../modules/workspace_screen.dart';
+import '../modules/print_centre.dart';
 import '../pos/pos_screen.dart';
 import '../purchases/purchases_screen.dart';
 import '../reconciliation/reconciliation_screen.dart';
@@ -39,7 +40,8 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
         onOpenPos: canUsePos ? () => setState(() => index = 1) : null,
         onLogout: _logout,
       ),
-      if (canUsePos) PosScreen(membership: widget.membership),
+      if (canUsePos)
+        PosScreen(membership: widget.membership, active: index == 1),
       if (widget.membership.hasPermission('inventory.read'))
         WorkspaceScreen(
           membership: widget.membership,
@@ -47,7 +49,8 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
           subtitle: 'Live quantities, transfers, movements and catalogue.',
           paths: stockWorkspacePaths,
         ),
-      if (widget.membership.hasPermission('report.dashboard'))
+      if (widget.membership.hasPermission('report.dashboard') ||
+          canOpenPrintCentre(widget.membership))
         WorkspaceScreen(
           membership: widget.membership,
           title: 'Reports',
@@ -73,7 +76,8 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
           icon: Icon(Icons.inventory_2_outlined),
           label: tr(context, 'Stock', 'Stoo'),
         ),
-      if (widget.membership.hasPermission('report.dashboard'))
+      if (widget.membership.hasPermission('report.dashboard') ||
+          canOpenPrintCentre(widget.membership))
         NavigationDestination(
           icon: Icon(Icons.insights_outlined),
           label: tr(context, 'Reports', 'Ripoti'),

@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../app.dart';
 import '../../core/api_client.dart';
 import '../../core/models.dart';
+import 'support_requests_screen.dart';
 
 class SupportScreen extends ConsumerStatefulWidget {
   const SupportScreen({super.key, required this.membership});
@@ -72,6 +73,17 @@ class _SupportScreenState extends ConsumerState<SupportScreen> {
       appBar: AppBar(
         title: const Text('Help & diagnostics'),
         actions: [
+          IconButton(
+            tooltip: 'Support requests',
+            icon: const Icon(Icons.support_agent_rounded),
+            onPressed: () => Navigator.push(
+              context,
+              MaterialPageRoute(
+                builder: (_) =>
+                    SupportRequestsScreen(membership: widget.membership),
+              ),
+            ),
+          ),
           IconButton(
             onPressed: _loading ? null : _load,
             icon: const Icon(Icons.refresh_rounded),

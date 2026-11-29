@@ -10,10 +10,12 @@ import '../../core/app_logger.dart';
 import '../../core/api_client.dart';
 import '../../core/models.dart';
 import 'pos_orders_screen.dart';
+import 'payment_followup.dart';
 
 class PosScreen extends ConsumerStatefulWidget {
-  const PosScreen({super.key, required this.membership});
+  const PosScreen({super.key, required this.membership, this.active = true});
   final Membership membership;
+  final bool active;
   @override
   ConsumerState<PosScreen> createState() => _PosScreenState();
 }
@@ -26,6 +28,7 @@ class _PosScreenState extends ConsumerState<PosScreen> {
   List<PosProduct> products = [];
   final Map<String, CartLine> cart = {};
   bool loading = true;
+  bool showProductImages = false;
   bool busy = false;
   bool loadingMoreProducts = false;
   bool hasMoreProducts = true;
@@ -37,6 +40,9 @@ class _PosScreenState extends ConsumerState<PosScreen> {
   String? message;
   String? deviceId;
   String? catalogueSnapshotAt;
+  RegisterResult? completedPayment;
+  String? registerMpesaIntent;
+  String? mpesaCartSnapshot;
   Map<String, dynamic> profiles = const {};
   Map<String, dynamic> profile = const {};
   Map<String, dynamic>? get orderWorkflow =>
@@ -55,6 +61,12 @@ class _PosScreenState extends ConsumerState<PosScreen> {
     query.addListener(search);
     productScroll.addListener(_loadMoreProducts);
     Future.microtask(initialize);
+  }
+
+  @override
+  void didUpdateWidget(covariant PosScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.active && !oldWidget.active) _loadPosProfile();
   }
 
   @override
@@ -152,6 +164,15 @@ class _PosScreenState extends ConsumerState<PosScreen> {
       orderAttemptBody = null;
       orderAttemptKey = null;
       message = 'Order ${saved['orderReference']} sent to the queue.';
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(message!),
+          action: SnackBarAction(
+            label: 'Print ticket',
+            onPressed: () => openOrderTicket(context, saved, profiles),
+          ),
+        ),
+      );
     } catch (error) {
       message = apiErrorMessage(error);
     } finally {
@@ -511,19 +532,24 @@ class _PosScreenState extends ConsumerState<PosScreen> {
     );
   }
 
-  Future<void> checkout() async {
-    if (cart.isEmpty || branchId == null) return;
-    if (tender == 'CASH') {
+  Future<String?> checkout({
+    int? splitCash,
+    String? customerId,
+    int discountMinor = 0,
+  }) async {
+    if (cart.isEmpty || branchId == null) return null;
+    final due = totalMinor - discountMinor;
+    if (splitCash == null && tender == 'CASH') {
       final enteredMinor = cash.text.trim().isEmpty
-          ? totalMinor
-          : ((double.tryParse(cash.text.trim()) ?? -1) * 100).round();
-      if (enteredMinor < totalMinor) {
+          ? due
+          : _cashAmount(cash.text);
+      if (enteredMinor < due) {
         setState(() {
           message = enteredMinor < 0
               ? 'Enter a valid cash amount before completing the sale.'
-              : 'Cash received is KES ${(totalMinor - enteredMinor) / 100} short.';
+              : 'Cash received is KES ${(due - enteredMinor) / 100} short.';
         });
-        return;
+        return message;
       }
     }
     setState(() {
@@ -542,26 +568,30 @@ class _PosScreenState extends ConsumerState<PosScreen> {
     final payment = tender == 'CASH'
         ? {
             'method': 'CASH',
-            'amountMinor': totalMinor,
-            'tenderedMinor':
-                ((double.tryParse(cash.text) ?? totalMinor / 100) * 100)
-                    .round(),
+            'amountMinor': cash.text.trim().isEmpty
+                ? due
+                : _cashAmount(cash.text),
           }
         : {
             'method': 'CARD',
-            'amountMinor': totalMinor,
+            'amountMinor': due,
             'reference':
                 'LOCAL:$bank:${terminalReference.text.trim().isEmpty ? 'NO-REFERENCE' : terminalReference.text.trim()}',
           };
     var durablySaved = false;
+    String? checkoutKey;
     try {
       final connected = !(await Connectivity().checkConnectivity()).contains(
         ConnectivityResult.none,
       );
       if (connected) {
         final idempotencyKey = const Uuid().v4();
+        checkoutKey = idempotencyKey;
         final payload = {
           'branchId': branchId,
+          if (customerId != null) 'customerId': customerId,
+          if (discountMinor > 0)
+            'discount': {'type': 'FIXED', 'valueMinor': discountMinor},
           'items': cart.values
               .map(
                 (line) => {
@@ -571,7 +601,17 @@ class _PosScreenState extends ConsumerState<PosScreen> {
                 },
               )
               .toList(),
-          'payments': [payment],
+          'payments': [
+            if (splitCash != null) ...[
+              {'method': 'CASH', 'amountMinor': splitCash},
+              {
+                'method': 'CARD',
+                'amountMinor': due - splitCash,
+                'reference': 'SPLIT:$bank',
+              },
+            ] else if (due > 0)
+              payment,
+          ],
         };
         // Cash/card has already been accepted at this point. Persist the exact
         // request before network I/O so an app kill or lost response can never
@@ -590,8 +630,10 @@ class _PosScreenState extends ConsumerState<PosScreen> {
         await ref
             .read(offlineStoreProvider)
             .markCheckout(idempotencyKey, 'SYNCED');
+        if (!mounted) return null;
         setState(() {
           cart.clear();
+          completedPayment = (sale: savedSale, payer: null, fromCart: true);
           final fiscalStatus = savedSale['fiscalStatus']?.toString();
           message = fiscalStatus == 'ACCEPTED'
               ? 'Sale completed and accepted by KRA eTIMS.'
@@ -604,6 +646,11 @@ class _PosScreenState extends ConsumerState<PosScreen> {
         await search();
         AppLogger.info('pos', 'checkout_synced');
       } else {
+        if (splitCash != null || customerId != null || discountMinor > 0) {
+          throw ApiFailure(
+            'Reconnect before recording a split payment, customer, or discount.',
+          );
+        }
         await _saveOffline(payment);
       }
     } catch (error, stackTrace) {
@@ -614,6 +661,18 @@ class _PosScreenState extends ConsumerState<PosScreen> {
         stackTrace: stackTrace,
         fields: {'durablySaved': durablySaved},
       );
+      if (durablySaved &&
+          error is ApiFailure &&
+          [400, 403, 404, 422].contains(error.status)) {
+        await ref
+            .read(offlineStoreProvider)
+            .markCheckout(
+              checkoutKey!,
+              'FAILED',
+              error: apiErrorMessage(error),
+            );
+        durablySaved = false;
+      }
       if (durablySaved) cart.clear();
       message = durablySaved
           ? 'Payment is saved safely on this device. Reconnect and tap sync. ${error.toString()}'
@@ -626,6 +685,169 @@ class _PosScreenState extends ConsumerState<PosScreen> {
       bank = 'KCB';
     }
     if (mounted) setState(() => busy = false);
+    return cart.isEmpty ? null : message;
+  }
+
+  Future<void> _saleComplete(RegisterResult result) async {
+    if (!mounted) return;
+    final member = widget.membership;
+    await Navigator.push<void>(
+      context,
+      MaterialPageRoute(
+        builder: (_) => SaleCompleteScreen(
+          api: ref.read(apiProvider),
+          base: '/organizations/$organizationId',
+          result: result,
+          canPrint: member.hasPermission('receipt.print'),
+          canAward: member.hasAllPermissions(['sale.create', 'payment.record']),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _openMpesa({
+    bool useCart = false,
+    String? customerId,
+    int discountMinor = 0,
+  }) async {
+    if (busy || (useCart && (branchId == null || cart.isEmpty))) return;
+    final api = ref.read(apiProvider);
+    String cartSnapshot() => jsonEncode({
+      'branch': branchId,
+      'items': {
+        for (final entry in cart.entries) entry.key: entry.value.quantity,
+      },
+    });
+    final snapshot = cartSnapshot();
+    final result = await Navigator.push<RegisterResult>(
+      context,
+      MaterialPageRoute(
+        builder: (_) => MpesaPaymentScreen(
+          api: api,
+          base: '/organizations/$organizationId',
+          registerIntentId: registerMpesaIntent,
+          onRegisterIntent: (id) {
+            registerMpesaIntent = id;
+            if (id == null || useCart) {
+              mpesaCartSnapshot = id == null ? null : snapshot;
+            }
+          },
+          total: useCart ? totalMinor - discountMinor : null,
+          checkout: useCart
+              ? {
+                  'branchId': branchId,
+                  if (customerId != null) 'customerId': customerId,
+                  if (discountMinor > 0)
+                    'discount': {'type': 'FIXED', 'valueMinor': discountMinor},
+                  'items': cart.values
+                      .map(
+                        (line) => {
+                          'productId': line.product.productId,
+                          'variantId': line.product.variantId,
+                          'quantity': _quantity(line.quantity),
+                        },
+                      )
+                      .toList(),
+                }
+              : null,
+        ),
+      ),
+    );
+    if (!mounted || result == null) return;
+    final clearCart = result.fromCart && mpesaCartSnapshot == cartSnapshot();
+    if (result.fromCart) {
+      registerMpesaIntent = null;
+      mpesaCartSnapshot = null;
+    }
+    if (clearCart) {
+      setState(() {
+        cart.clear();
+        cash.clear();
+        terminalReference.clear();
+      });
+      await search();
+    }
+    await _saleComplete(result);
+  }
+
+  Future<void> _reviewCart() async {
+    // Check server-side payment state before allowing a second tender.
+    if (busy) return;
+    final api = ref.read(apiProvider);
+    setState(() => busy = true);
+    Map<String, dynamic>? status;
+    try {
+      if (!(await Connectivity().checkConnectivity()).contains(
+        ConnectivityResult.none,
+      )) {
+        status = await api.get<Map<String, dynamic>>(
+          '/organizations/$organizationId/pos/mpesa',
+        );
+      }
+    } catch (cause) {
+      if (!mounted) return;
+      setState(() => message = apiErrorMessage(cause));
+      return;
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
+    if (!mounted || cart.isEmpty) return;
+    if (status?['active'] != null || registerMpesaIntent != null) {
+      await _openMpesa();
+      return;
+    }
+    completedPayment = null;
+    final mpesa =
+        await showModalBottomSheet<({String? customerId, int discount})>(
+          context: context,
+          isScrollControlled: true,
+          builder: (_) => _CheckoutSheet(
+            cart: cart,
+            tender: tender,
+            bank: bank,
+            cash: cash,
+            reference: terminalReference,
+            busy: busy,
+            totalMinor: totalMinor,
+            online: status != null,
+            canDiscount:
+                status != null &&
+                widget.membership.hasPermission('sale.discount'),
+            lookupCustomer:
+                status != null &&
+                    widget.membership.hasPermission('customer.read')
+                ? (search) async {
+                    final response = await api.get<Map<String, dynamic>>(
+                      '/organizations/$organizationId/customers',
+                      query: {
+                        'search': search,
+                        'isActive': true,
+                        'pageSize': 20,
+                      },
+                    );
+                    return (response['items'] as List)
+                        .cast<Map<String, dynamic>>();
+                  }
+                : null,
+            onTender: (v) => setState(() => tender = v),
+            onBank: (v) => setState(() => bank = v),
+            onRemove: (key) => setState(() => cart.remove(key)),
+            onCheckout: checkout,
+          ),
+        );
+    if (!mounted) return;
+    if (mpesa != null) {
+      await _openMpesa(
+        useCart: true,
+        customerId: mpesa.customerId,
+        discountMinor: mpesa.discount,
+      );
+      return;
+    }
+    if (completedPayment case final result?) {
+      completedPayment = null;
+      await _saleComplete(result);
+    }
   }
 
   String _quantity(double value) => value == value.roundToDouble()
@@ -661,7 +883,16 @@ class _PosScreenState extends ConsumerState<PosScreen> {
             },
           )
           .toList(),
-      'payments': [payment],
+      'payments': [
+        if (payment['method'] == 'CASH')
+          {
+            ...payment,
+            'amountMinor': totalMinor,
+            'tenderedMinor': payment['amountMinor'],
+          }
+        else
+          payment,
+      ],
     });
     setState(() {
       cart.clear();
@@ -781,6 +1012,11 @@ class _PosScreenState extends ConsumerState<PosScreen> {
                 icon: const Icon(Icons.qr_code_scanner_rounded),
               ),
               IconButton.filledTonal(
+                tooltip: 'Check pending M-Pesa payment',
+                onPressed: busy ? null : () => _openMpesa(),
+                icon: const Icon(Icons.phone_android_rounded),
+              ),
+              IconButton.filledTonal(
                 onPressed: syncPending,
                 icon: const Icon(Icons.sync_rounded),
               ),
@@ -877,15 +1113,53 @@ class _PosScreenState extends ConsumerState<PosScreen> {
           ),
         Padding(
           padding: const EdgeInsets.symmetric(horizontal: 18),
-          child: TextField(
-            controller: query,
-            decoration: InputDecoration(
-              hintText:
-                  profile['search']?.toString() ?? 'Search or scan barcode',
-              prefixIcon: const Icon(Icons.search_rounded),
-            ),
+          child: Row(
+            children: [
+              Expanded(
+                child: TextField(
+                  controller: query,
+                  decoration: InputDecoration(
+                    hintText:
+                        profile['search']?.toString() ??
+                        'Search or scan barcode',
+                    prefixIcon: const Icon(Icons.search_rounded),
+                  ),
+                ),
+              ),
+              IconButton(
+                tooltip: showProductImages
+                    ? 'Use blue product tiles'
+                    : 'Show product photos',
+                icon: Icon(
+                  showProductImages ? Icons.grid_view : Icons.photo_outlined,
+                ),
+                onPressed: () =>
+                    setState(() => showProductImages = !showProductImages),
+              ),
+            ],
           ),
         ),
+        if (profile['shortcuts'] case final List<dynamic> shortcuts)
+          SizedBox(
+            height: 45,
+            child: ListView.separated(
+              padding: const EdgeInsets.symmetric(horizontal: 18),
+              scrollDirection: Axis.horizontal,
+              itemCount: shortcuts.length,
+              separatorBuilder: (_, _) => const SizedBox(width: 6),
+              itemBuilder: (_, index) {
+                final label = shortcuts[index].toString();
+                return Center(
+                  child: FilterChip(
+                    label: Text(label),
+                    selected: query.text == label,
+                    onSelected: (selected) =>
+                        setState(() => query.text = selected ? label : ''),
+                  ),
+                );
+              },
+            ),
+          ),
         if (message != null)
           Padding(
             padding: const EdgeInsets.fromLTRB(18, 10, 18, 0),
@@ -928,6 +1202,8 @@ class _PosScreenState extends ConsumerState<PosScreen> {
                       final tileHeight = (tileWidth * 1.18).clamp(142.0, 190.0);
                       return Scrollbar(
                         controller: productScroll,
+                        thumbVisibility: true,
+                        interactive: true,
                         child: GridView.builder(
                           controller: productScroll,
                           physics: const AlwaysScrollableScrollPhysics(
@@ -937,7 +1213,9 @@ class _PosScreenState extends ConsumerState<PosScreen> {
                           gridDelegate:
                               SliverGridDelegateWithFixedCrossAxisCount(
                                 crossAxisCount: columns,
-                                mainAxisExtent: tileHeight,
+                                mainAxisExtent: showProductImages
+                                    ? tileHeight
+                                    : (tileWidth * .78).clamp(104.0, 155.0),
                                 mainAxisSpacing: spacing,
                                 crossAxisSpacing: spacing,
                               ),
@@ -952,6 +1230,7 @@ class _PosScreenState extends ConsumerState<PosScreen> {
                             return _ProductTile(
                               product: products[i],
                               accentIndex: i,
+                              showImage: showProductImages,
                               onTap: () => add(products[i]),
                             );
                           },
@@ -965,23 +1244,7 @@ class _PosScreenState extends ConsumerState<PosScreen> {
           _CartSheet(
             totalMinor: totalMinor,
             count: cart.length,
-            onOpen: () => showModalBottomSheet(
-              context: context,
-              isScrollControlled: true,
-              builder: (_) => _CheckoutSheet(
-                cart: cart,
-                tender: tender,
-                bank: bank,
-                cash: cash,
-                reference: terminalReference,
-                busy: busy,
-                totalMinor: totalMinor,
-                onTender: (v) => setState(() => tender = v),
-                onBank: (v) => setState(() => bank = v),
-                onRemove: (key) => setState(() => cart.remove(key)),
-                onCheckout: checkout,
-              ),
-            ),
+            onOpen: _reviewCart,
           ),
       ],
     ),
@@ -1048,6 +1311,9 @@ class _CheckoutSheet extends StatefulWidget {
     required this.cash,
     required this.reference,
     required this.busy,
+    required this.online,
+    required this.canDiscount,
+    required this.lookupCustomer,
     required this.totalMinor,
     required this.onTender,
     required this.onBank,
@@ -1057,10 +1323,17 @@ class _CheckoutSheet extends StatefulWidget {
   final Map<String, CartLine> cart;
   final String tender, bank;
   final TextEditingController cash, reference;
-  final bool busy;
+  final bool busy, online;
+  final bool canDiscount;
+  final Future<List<Map<String, dynamic>>> Function(String)? lookupCustomer;
   final int totalMinor;
   final ValueChanged<String> onTender, onBank, onRemove;
-  final Future<void> Function() onCheckout;
+  final Future<String?> Function({
+    int? splitCash,
+    String? customerId,
+    int discountMinor,
+  })
+  onCheckout;
 
   @override
   State<_CheckoutSheet> createState() => _CheckoutSheetState();
@@ -1071,18 +1344,33 @@ class _CheckoutSheetState extends State<_CheckoutSheet> {
   late String tender;
   late String bank;
   bool processing = false;
+  bool split = false;
+  String? error;
+  final discount = TextEditingController();
+  String discountType = 'FIXED';
+  Map<String, dynamic>? customer;
 
   Map<String, CartLine> get cart => widget.cart;
   TextEditingController get cash => widget.cash;
   TextEditingController get reference => widget.reference;
   bool get busy => widget.busy || processing;
-  int get totalMinor =>
+  int get subtotalMinor =>
       cart.values.fold(0, (sum, line) => sum + line.totalMinor);
+  int get discountMinor {
+    if (discount.text.trim().isEmpty) return 0;
+    final value = _cashAmount(discount.text);
+    if (discountType == 'FIXED' || value < 0) return value;
+    return value > 10000 ? -1 : (subtotalMinor * value / 10000).round();
+  }
+
+  bool get invalidDiscount =>
+      discountMinor < 0 || discountMinor > subtotalMinor;
+  int get totalMinor =>
+      invalidDiscount ? subtotalMinor : subtotalMinor - discountMinor;
 
   int? get cashReceivedMinor {
     if (cash.text.trim().isEmpty) return null;
-    final value = double.tryParse(cash.text.trim());
-    return value == null ? -1 : (value * 100).round();
+    return _cashAmount(cash.text);
   }
 
   int get changeMinor => cashReceivedMinor == null
@@ -1091,6 +1379,12 @@ class _CheckoutSheetState extends State<_CheckoutSheet> {
   int get shortfallMinor => cashReceivedMinor == null
       ? 0
       : (totalMinor - cashReceivedMinor!).clamp(0, 1 << 31);
+  bool get invalidTender =>
+      invalidDiscount ||
+      (split
+          ? (cashReceivedMinor ?? 0) <= 0 || cashReceivedMinor! >= totalMinor
+          : tender == 'CASH' &&
+                (shortfallMinor > 0 || cashReceivedMinor == -1));
 
   @override
   void initState() {
@@ -1103,6 +1397,7 @@ class _CheckoutSheetState extends State<_CheckoutSheet> {
   @override
   void dispose() {
     cash.removeListener(_amountChanged);
+    discount.dispose();
     super.dispose();
   }
 
@@ -1138,11 +1433,21 @@ class _CheckoutSheetState extends State<_CheckoutSheet> {
   }
 
   Future<void> onCheckout() async {
-    if (busy || shortfallMinor > 0 || cashReceivedMinor == -1) return;
-    setState(() => processing = true);
-    await widget.onCheckout();
+    if (busy || invalidTender) return;
+    setState(() {
+      processing = true;
+      error = null;
+    });
+    final failure = await widget.onCheckout(
+      splitCash: split ? cashReceivedMinor : null,
+      customerId: customer?['id']?.toString(),
+      discountMinor: discountMinor,
+    );
     if (!mounted) return;
-    setState(() => processing = false);
+    setState(() {
+      processing = false;
+      error = failure;
+    });
     if (cart.isEmpty) Navigator.pop(context);
   }
 
@@ -1208,6 +1513,63 @@ class _CheckoutSheetState extends State<_CheckoutSheet> {
               ],
             ),
             const SizedBox(height: 18),
+            if (widget.lookupCustomer != null)
+              OutlinedButton.icon(
+                onPressed: busy
+                    ? null
+                    : () async {
+                        final selected = await showDialog<Map<String, dynamic>>(
+                          context: context,
+                          builder: (_) => _CheckoutCustomerPicker(
+                            lookup: widget.lookupCustomer!,
+                          ),
+                        );
+                        if (mounted && selected != null) {
+                          setState(
+                            () => customer = selected.isEmpty ? null : selected,
+                          );
+                        }
+                      },
+                icon: const Icon(Icons.person_outline),
+                label: Text(
+                  customer?['name']?.toString() ?? 'Walk-in customer',
+                ),
+              ),
+            if (widget.canDiscount)
+              Row(
+                children: [
+                  Expanded(
+                    child: DropdownButtonFormField<String>(
+                      initialValue: discountType,
+                      decoration: const InputDecoration(
+                        labelText: 'Discount type',
+                      ),
+                      items: const [
+                        DropdownMenuItem(value: 'FIXED', child: Text('KES')),
+                        DropdownMenuItem(value: 'PERCENTAGE', child: Text('%')),
+                      ],
+                      onChanged: busy
+                          ? null
+                          : (value) =>
+                                setState(() => discountType = value ?? 'FIXED'),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: TextField(
+                      controller: discount,
+                      enabled: !busy,
+                      keyboardType: const TextInputType.numberWithOptions(
+                        decimal: true,
+                      ),
+                      decoration: const InputDecoration(labelText: 'Discount'),
+                      onChanged: (_) => setState(() {}),
+                    ),
+                  ),
+                ],
+              ),
+            if (invalidDiscount)
+              const Text('Enter a discount within the ticket total.'),
             SegmentedButton<String>(
               segments: const [
                 ButtonSegment(
@@ -1222,130 +1584,176 @@ class _CheckoutSheetState extends State<_CheckoutSheet> {
                 ),
               ],
               selected: {tender},
-              onSelectionChanged: (v) => onTender(v.first),
-            ),
-            const SizedBox(height: 14),
-            AnimatedSwitcher(
-              duration: const Duration(milliseconds: 180),
-              child: Container(
-                key: paymentPanelKey,
-                padding: const EdgeInsets.all(14),
-                decoration: BoxDecoration(
-                  color: const Color(0xFFF1F5F9),
-                  borderRadius: BorderRadius.circular(18),
-                  border: Border.all(color: const Color(0xFFD5DFE8)),
-                ),
-                child: tender == 'CASH'
-                    ? Column(
-                        key: const ValueKey('cash-panel'),
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          TextField(
-                            controller: cash,
-                            autofocus: true,
-                            keyboardType: const TextInputType.numberWithOptions(
-                              decimal: true,
-                            ),
-                            decoration: const InputDecoration(
-                              labelText: 'Cash received (KES)',
-                              prefixText: 'KES ',
-                            ),
-                          ),
-                          const SizedBox(height: 10),
-                          Wrap(
-                            spacing: 7,
-                            runSpacing: 7,
-                            children: _quickCashAmounts(totalMinor)
-                                .map(
-                                  (amount) => ActionChip(
-                                    label: Text(
-                                      amount == totalMinor
-                                          ? 'Exact'
-                                          : 'KES ${amount / 100}',
-                                    ),
-                                    onPressed: () {
-                                      cash.text = (amount / 100)
-                                          .toStringAsFixed(
-                                            amount % 100 == 0 ? 0 : 2,
-                                          );
-                                      cash.selection = TextSelection.collapsed(
-                                        offset: cash.text.length,
-                                      );
-                                    },
-                                  ),
-                                )
-                                .toList(),
-                          ),
-                          const SizedBox(height: 10),
-                          _CashResult(
-                            receivedMinor: cashReceivedMinor,
-                            totalMinor: totalMinor,
-                            changeMinor: changeMinor,
-                            shortfallMinor: shortfallMinor,
-                          ),
-                        ],
-                      )
-                    : Column(
-                        key: const ValueKey('card-panel'),
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          DropdownButtonFormField<String>(
-                            initialValue: bank,
-                            items:
-                                const [
-                                      'KCB',
-                                      'Equity Bank',
-                                      'Co-operative Bank',
-                                      'NCBA',
-                                      'Absa Kenya',
-                                      'Stanbic Bank',
-                                      'I&M Bank',
-                                      'Mobile money / bank terminal',
-                                      'Other local terminal',
-                                    ]
-                                    .map(
-                                      (v) => DropdownMenuItem(
-                                        value: v,
-                                        child: Text(v),
-                                      ),
-                                    )
-                                    .toList(),
-                            onChanged: (v) => onBank(v!),
-                            decoration: const InputDecoration(
-                              labelText: 'Acquiring bank / terminal',
-                            ),
-                          ),
-                          const SizedBox(height: 12),
-                          TextField(
-                            controller: reference,
-                            decoration: const InputDecoration(
-                              labelText: 'Terminal reference (optional)',
-                            ),
-                          ),
-                          const SizedBox(height: 9),
-                          Text(
-                            'Record exactly KES ${(totalMinor / 100).toStringAsFixed(2)} after the payment terminal approves the transaction.',
-                            style: const TextStyle(
-                              color: Color(0xFF52697E),
-                              fontSize: 12,
-                              fontWeight: FontWeight.w600,
-                            ),
-                          ),
-                        ],
-                      ),
-              ),
-            ),
-            const SizedBox(height: 18),
-            ElevatedButton(
-              onPressed:
-                  busy ||
-                      (tender == 'CASH' &&
-                          (shortfallMinor > 0 || cashReceivedMinor == -1))
+              onSelectionChanged: busy || split
                   ? null
-                  : onCheckout,
+                  : (v) => onTender(v.first),
+            ),
+            if (widget.online)
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                title: const Text('Split cash and card'),
+                value: split,
+                onChanged: busy
+                    ? null
+                    : (value) => setState(() {
+                        split = value;
+                        cash.clear();
+                      }),
+              ),
+            const SizedBox(height: 14),
+            if (split) ...[
+              TextField(
+                controller: cash,
+                enabled: !busy,
+                keyboardType: const TextInputType.numberWithOptions(
+                  decimal: true,
+                ),
+                decoration: const InputDecoration(
+                  labelText: 'Cash portion (KES)',
+                ),
+              ),
+              const SizedBox(height: 8),
+              Text(
+                'Card portion: ${orderMoney((totalMinor - (cashReceivedMinor ?? 0)).clamp(0, totalMinor))}',
+                style: Theme.of(context).textTheme.titleLarge,
+              ),
+            ] else
+              AnimatedSwitcher(
+                duration: const Duration(milliseconds: 180),
+                child: Container(
+                  key: paymentPanelKey,
+                  padding: const EdgeInsets.all(14),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFF1F5F9),
+                    borderRadius: BorderRadius.circular(18),
+                    border: Border.all(color: const Color(0xFFD5DFE8)),
+                  ),
+                  child: tender == 'CASH'
+                      ? Column(
+                          key: const ValueKey('cash-panel'),
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            TextField(
+                              controller: cash,
+                              autofocus: true,
+                              keyboardType:
+                                  const TextInputType.numberWithOptions(
+                                    decimal: true,
+                                  ),
+                              decoration: const InputDecoration(
+                                labelText: 'Cash received (KES)',
+                                prefixText: 'KES ',
+                              ),
+                            ),
+                            const SizedBox(height: 10),
+                            Wrap(
+                              spacing: 7,
+                              runSpacing: 7,
+                              children: _quickCashAmounts(totalMinor)
+                                  .map(
+                                    (amount) => ActionChip(
+                                      label: Text(
+                                        amount == totalMinor
+                                            ? 'Exact'
+                                            : 'KES ${amount / 100}',
+                                      ),
+                                      onPressed: () {
+                                        cash.text = (amount / 100)
+                                            .toStringAsFixed(
+                                              amount % 100 == 0 ? 0 : 2,
+                                            );
+                                        cash.selection =
+                                            TextSelection.collapsed(
+                                              offset: cash.text.length,
+                                            );
+                                      },
+                                    ),
+                                  )
+                                  .toList(),
+                            ),
+                            const SizedBox(height: 10),
+                            _CashResult(
+                              receivedMinor: cashReceivedMinor,
+                              totalMinor: totalMinor,
+                              changeMinor: changeMinor,
+                              shortfallMinor: shortfallMinor,
+                            ),
+                          ],
+                        )
+                      : Column(
+                          key: const ValueKey('card-panel'),
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            DropdownButtonFormField<String>(
+                              initialValue: bank,
+                              items:
+                                  const [
+                                        'KCB',
+                                        'Equity Bank',
+                                        'Co-operative Bank',
+                                        'NCBA',
+                                        'Absa Kenya',
+                                        'Stanbic Bank',
+                                        'I&M Bank',
+                                        'Mobile money / bank terminal',
+                                        'Other local terminal',
+                                      ]
+                                      .map(
+                                        (v) => DropdownMenuItem(
+                                          value: v,
+                                          child: Text(v),
+                                        ),
+                                      )
+                                      .toList(),
+                              onChanged: (v) => onBank(v!),
+                              decoration: const InputDecoration(
+                                labelText: 'Acquiring bank / terminal',
+                              ),
+                            ),
+                            const SizedBox(height: 12),
+                            TextField(
+                              controller: reference,
+                              decoration: const InputDecoration(
+                                labelText: 'Terminal reference (optional)',
+                              ),
+                            ),
+                            const SizedBox(height: 9),
+                            Text(
+                              'Record exactly KES ${(totalMinor / 100).toStringAsFixed(2)} after the payment terminal approves the transaction.',
+                              style: const TextStyle(
+                                color: Color(0xFF52697E),
+                                fontSize: 12,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                          ],
+                        ),
+                ),
+              ),
+            const SizedBox(height: 18),
+            if (error != null)
+              Text(
+                error!,
+                style: TextStyle(color: Theme.of(context).colorScheme.error),
+              ),
+            if (widget.online)
+              OutlinedButton.icon(
+                onPressed: busy || invalidDiscount || totalMinor == 0
+                    ? null
+                    : () => Navigator.pop(context, (
+                        customerId: customer?['id']?.toString(),
+                        discount: discountMinor,
+                      )),
+                icon: const Icon(Icons.phone_android_rounded),
+                label: const Text('Pay with M-Pesa'),
+              ),
+            ElevatedButton(
+              onPressed: busy || invalidTender ? null : onCheckout,
               child: Text(
                 busy
                     ? 'Processing…'
+                    : split
+                    ? 'Complete split payment'
                     : tender == 'CASH'
                     ? 'Complete cash sale'
                     : 'Record local card sale',
@@ -1356,6 +1764,79 @@ class _CheckoutSheetState extends State<_CheckoutSheet> {
       ),
     ),
   );
+}
+
+class _CheckoutCustomerPicker extends StatefulWidget {
+  const _CheckoutCustomerPicker({required this.lookup});
+  final Future<List<Map<String, dynamic>>> Function(String) lookup;
+  @override
+  State<_CheckoutCustomerPicker> createState() =>
+      _CheckoutCustomerPickerState();
+}
+
+class _CheckoutCustomerPickerState extends State<_CheckoutCustomerPicker> {
+  late Future<List<Map<String, dynamic>>> rows = widget.lookup('');
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+    title: const Text('Choose customer'),
+    content: SizedBox(
+      width: 360,
+      height: 360,
+      child: Column(
+        children: [
+          TextField(
+            textInputAction: TextInputAction.search,
+            onSubmitted: (text) =>
+                setState(() => rows = widget.lookup(text.trim())),
+            decoration: const InputDecoration(
+              labelText: 'Search name or phone',
+              helperText: 'Submit to search',
+            ),
+          ),
+          Expanded(
+            child: FutureBuilder<List<Map<String, dynamic>>>(
+              future: rows,
+              builder: (context, snapshot) {
+                if (snapshot.hasError) {
+                  return Center(child: Text(apiErrorMessage(snapshot.error!)));
+                }
+                if (snapshot.connectionState != ConnectionState.done) {
+                  return const Center(child: CircularProgressIndicator());
+                }
+                final customers = snapshot.data ?? const [];
+                if (customers.isEmpty) {
+                  return const Center(child: Text('No matching customers.'));
+                }
+                return ListView(
+                  children: [
+                    for (final customer in customers)
+                      ListTile(
+                        title: Text(customer['name'].toString()),
+                        onTap: () => Navigator.pop(context, customer),
+                      ),
+                  ],
+                );
+              },
+            ),
+          ),
+        ],
+      ),
+    ),
+    actions: [
+      TextButton(
+        onPressed: () => Navigator.pop(context, <String, dynamic>{}),
+        child: const Text('Walk-in customer'),
+      ),
+    ],
+  );
+}
+
+int _cashAmount(String text) {
+  final value = double.tryParse(text.trim());
+  if (value == null || !value.isFinite || value < 0 || value > 21474836.47) {
+    return -1;
+  }
+  return (value * 100).round();
 }
 
 List<int> _quickCashAmounts(int totalMinor) {
@@ -1413,7 +1894,11 @@ class _CashResult extends StatelessWidget {
           Expanded(
             child: Text(
               label,
-              style: TextStyle(color: color, fontWeight: FontWeight.w900),
+              style: TextStyle(
+                color: color,
+                fontWeight: FontWeight.w900,
+                fontSize: 18,
+              ),
             ),
           ),
           if (receivedMinor != null && !invalid)
@@ -1431,11 +1916,13 @@ class _ProductTile extends StatelessWidget {
   const _ProductTile({
     required this.product,
     required this.accentIndex,
+    required this.showImage,
     required this.onTap,
   });
 
   final PosProduct product;
   final int accentIndex;
+  final bool showImage;
   final VoidCallback onTap;
 
   @override
@@ -1472,6 +1959,7 @@ class _ProductTile extends StatelessWidget {
         opacity: outOfStock ? .48 : 1,
         child: Card(
           margin: EdgeInsets.zero,
+          color: showImage ? Colors.white : const Color(0xFF145B99),
           clipBehavior: Clip.antiAlias,
           elevation: 0,
           shape: RoundedRectangleBorder(
@@ -1480,89 +1968,129 @@ class _ProductTile extends StatelessWidget {
           ),
           child: InkWell(
             onTap: outOfStock ? null : onTap,
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Expanded(
-                  child: Stack(
-                    fit: StackFit.expand,
-                    children: [
-                      if (product.imageUrl != null &&
-                          product.imageUrl!.trim().isNotEmpty)
-                        Image.network(
-                          product.imageUrl!,
-                          fit: BoxFit.cover,
-                          alignment: Alignment.center,
-                          filterQuality: FilterQuality.medium,
-                          errorBuilder: (_, _, _) => _ProductFallback(
-                            initial: initial,
-                            colors: fallbackColors,
-                          ),
-                        )
-                      else
-                        _ProductFallback(
-                          initial: initial,
-                          colors: fallbackColors,
-                        ),
-                      Positioned(
-                        right: 6,
-                        bottom: 6,
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 7,
-                            vertical: 4,
-                          ),
-                          decoration: BoxDecoration(
-                            color: const Color(0xE6173650),
-                            borderRadius: BorderRadius.circular(20),
-                            border: Border.all(color: Colors.white30),
-                          ),
+            child: !showImage
+                ? Padding(
+                    padding: const EdgeInsets.all(9),
+                    child: Column(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Flexible(
                           child: Text(
-                            'KES ${(product.priceMinor / 100).toStringAsFixed(2)}',
+                            product.name,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
                             style: const TextStyle(
                               color: Colors.white,
-                              fontSize: 9,
-                              fontWeight: FontWeight.w900,
+                              fontWeight: FontWeight.w800,
                             ),
                           ),
                         ),
-                      ),
-                    ],
-                  ),
-                ),
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(8, 6, 8, 7),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
+                        if (identityParts.isNotEmpty)
+                          Text(
+                            identity,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              color: Color(0xFFD5EAFE),
+                              fontSize: 10,
+                            ),
+                          ),
+                        Text(
+                          orderMoney(product.priceMinor),
+                          maxLines: 1,
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 12,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                      ],
+                    ),
+                  )
+                : Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      Text(
-                        product.name,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                          color: Color(0xFF173650),
-                          fontSize: 12,
-                          height: 1.05,
-                          fontWeight: FontWeight.w900,
+                      Expanded(
+                        child: Stack(
+                          fit: StackFit.expand,
+                          children: [
+                            if (product.imageUrl != null &&
+                                product.imageUrl!.trim().isNotEmpty)
+                              Image.network(
+                                product.imageUrl!,
+                                fit: BoxFit.cover,
+                                alignment: Alignment.center,
+                                filterQuality: FilterQuality.medium,
+                                errorBuilder: (_, _, _) => _ProductFallback(
+                                  initial: initial,
+                                  colors: fallbackColors,
+                                ),
+                              )
+                            else
+                              _ProductFallback(
+                                initial: initial,
+                                colors: fallbackColors,
+                              ),
+                            Positioned(
+                              right: 6,
+                              bottom: 6,
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 7,
+                                  vertical: 4,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: const Color(0xE6173650),
+                                  borderRadius: BorderRadius.circular(20),
+                                  border: Border.all(color: Colors.white30),
+                                ),
+                                child: Text(
+                                  'KES ${(product.priceMinor / 100).toStringAsFixed(2)}',
+                                  style: const TextStyle(
+                                    color: Colors.white,
+                                    fontSize: 9,
+                                    fontWeight: FontWeight.w900,
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ],
                         ),
                       ),
-                      const SizedBox(height: 2),
-                      Text(
-                        identity,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                          color: Color(0xFF64748B),
-                          fontSize: 9,
-                          height: 1.05,
-                          fontWeight: FontWeight.w600,
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(8, 6, 8, 7),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              product.name,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                color: Color(0xFF173650),
+                                fontSize: 12,
+                                height: 1.05,
+                                fontWeight: FontWeight.w900,
+                              ),
+                            ),
+                            const SizedBox(height: 2),
+                            Text(
+                              identity,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                color: Color(0xFF64748B),
+                                fontSize: 9,
+                                height: 1.05,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                          ],
                         ),
                       ),
                     ],
                   ),
-                ),
-              ],
-            ),
           ),
         ),
       ),

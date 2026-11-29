@@ -4,6 +4,7 @@ import '../../core/models.dart';
 import '../inventory/inventory_screen.dart';
 import 'module_config.dart';
 import 'module_screen.dart';
+import 'print_centre.dart';
 
 class WorkspaceScreen extends StatelessWidget {
   const WorkspaceScreen({
@@ -29,6 +30,22 @@ class WorkspaceScreen extends StatelessWidget {
     return SafeArea(
       child: CustomScrollView(
         slivers: [
+          if (paths == reportWorkspacePaths && canOpenPrintCentre(membership))
+            SliverPadding(
+              padding: const EdgeInsets.fromLTRB(20, 8, 20, 0),
+              sliver: SliverToBoxAdapter(
+                child: FilledButton.icon(
+                  icon: const Icon(Icons.print_outlined),
+                  label: const Text('Print Centre'),
+                  onPressed: () => Navigator.push(
+                    context,
+                    MaterialPageRoute(
+                      builder: (_) => PrintCentreScreen(membership: membership),
+                    ),
+                  ),
+                ),
+              ),
+            ),
           SliverPadding(
             padding: const EdgeInsets.fromLTRB(20, 24, 20, 8),
             sliver: SliverToBoxAdapter(

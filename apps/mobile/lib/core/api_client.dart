@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:typed_data';
 
 import 'package:cookie_jar/cookie_jar.dart';
 import 'package:dio/dio.dart';
@@ -308,6 +309,33 @@ class ApiClient {
 
   Future<T> get<T>(String path, {Map<String, dynamic>? query}) async {
     return (await _dio.get<T>(path, queryParameters: query)).data as T;
+  }
+
+  Future<Uint8List> getPdf(String path, {Map<String, dynamic>? query}) async {
+    try {
+      final response = await _dio.get<List<int>>(
+        path,
+        queryParameters: query,
+        options: Options(
+          responseType: ResponseType.bytes,
+          headers: {'Accept': 'application/pdf'},
+        ),
+      );
+      final bytes = response.data;
+      if (bytes == null ||
+          bytes.length < 5 ||
+          String.fromCharCodes(bytes.take(5)) != '%PDF-') {
+        throw ApiFailure('The server did not return a PDF.');
+      }
+      return Uint8List.fromList(bytes);
+    } on DioException catch (error) {
+      final status = error.response?.statusCode;
+      throw ApiFailure(switch (status) {
+        403 => 'You do not have access to this PDF.',
+        400 => 'Check the report dates or choose a smaller range.',
+        _ => apiErrorMessage(error),
+      }, status: status);
+    }
   }
 
   Future<T> post<T>(
