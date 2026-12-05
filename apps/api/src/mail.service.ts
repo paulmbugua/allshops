@@ -41,6 +41,9 @@ export class MailService {
       host,
       port: Number(process.env.SMTP_PORT ?? 587),
       secure: process.env.SMTP_SECURE?.toLowerCase() === "true",
+      connectionTimeout: 10_000,
+      greetingTimeout: 10_000,
+      socketTimeout: 30_000,
       ...(user
         ? {
             auth: {
@@ -50,6 +53,34 @@ export class MailService {
           }
         : {}),
     });
+  }
+
+  async sendReservation(input: { recipient: string; bookingId: string; guest: string; outlet: string; business: string; startsAt: Date; partySize: number }) {
+    const transporter = this.transporter();
+    if (!transporter) throw new Error("Restaurant email delivery is not configured.");
+    const fromAddress = process.env.MAIL_FROM_ADDRESS?.trim();
+    const fromName = process.env.MAIL_FROM_NAME?.trim();
+    const from = (fromAddress ? { address: fromAddress, name: fromName || "AllShops" } : undefined)
+      || process.env.MAIL_FROM?.trim() || process.env.SMTP_FROM?.trim() || "AllShops <no-reply@allshops.app>";
+    const startsAt = new Intl.DateTimeFormat("en-KE", {
+      timeZone: "Africa/Nairobi", dateStyle: "full", timeStyle: "short",
+    }).format(input.startsAt);
+    const result = await transporter.sendMail({
+      from,
+      to: input.recipient,
+      ...(process.env.MAIL_REPLY_TO?.trim() ? { replyTo: process.env.MAIL_REPLY_TO.trim() } : {}),
+      messageId: `<reservation-${input.bookingId}@allshopspos.com>`,
+      subject: "Your table reservation is confirmed",
+      text: [
+        `Hello ${input.guest},`, "",
+        `Your reservation at ${input.business} · ${input.outlet} is confirmed.`,
+        `Date and time: ${startsAt} (Nairobi)`,
+        `Party size: ${input.partySize}`,
+        `Booking reference: ${input.bookingId.slice(0, 8).toUpperCase()}`, "",
+        "If your plans change, please contact the outlet.",
+      ].join("\n"),
+    });
+    if (!result.accepted.length) throw new Error("The mail provider did not accept the reservation email.");
   }
 
   async sendInvitation(input: InvitationMail) {

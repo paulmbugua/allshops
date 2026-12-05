@@ -9,6 +9,7 @@ import {
 } from "@nestjs/common";
 import { Prisma, prisma } from "@allshops/database";
 import { businessProfiles, orderStages } from "@allshops/contracts";
+import { z } from "zod";
 import type {
   AppointmentCheckoutInput,
   CheckoutInput,
@@ -27,6 +28,7 @@ import { InventoryService } from "./inventory.service.js";
 import { EntitlementService } from "./entitlement.service.js";
 import { darajaConfig, darajaStk, darajaToken } from "./daraja.js";
 import type { TenantContext } from "./security.types.js";
+import { publishedAt, requirePublishedProducts } from "./menu-publication.js";
 
 type Transaction = Prisma.TransactionClient;
 type MpesaCheckoutInput = Omit<CheckoutInput, "payments">;
@@ -39,6 +41,8 @@ type MpesaSnapshot = {
 };
 const activeMpesaStatuses = ["SENDING", "PENDING", "REVIEW"];
 const mpesaSummary = { id: true, amountMinor: true, status: true } as const;
+const recipeSnapshot = z.array(z.object({ productId: z.string().uuid(), quantity: z.string() }));
+type RecipeSnapshot = z.infer<typeof recipeSnapshot>;
 type ResolvedLine = {
   id: string;
   productId: string;
@@ -71,6 +75,7 @@ type FinalizeOptions = {
   priceOverrides?: Map<string, number>;
   allowNegativeStockOverride?: boolean;
   queuedOrderTotalMinor?: number;
+  queuedRestaurantOrder?: Prisma.SaleGetPayload<{ include: { items: true } }>;
   offline?: {
     transactionUuid: string;
     localReference: string;
@@ -246,6 +251,7 @@ export class SalesService {
     const where: Prisma.ProductWhereInput = {
       organizationId: tenant.organizationId,
       isActive: true,
+      AND: [publishedAt(input.branchId)],
       ...(exactProductId
         ? { id: exactProductId }
         : input.search
@@ -408,6 +414,7 @@ export class SalesService {
     this.assertDiscount(tenant, input.discount);
     return prisma.$transaction(async (tx) => {
       this.assertBranchScope(tenant, input.branchId);
+      await requirePublishedProducts(tx, tenant.organizationId, input.branchId, input.items.map((item) => item.productId));
       await this.activeBranchLocation(
         tx,
         tenant.organizationId,
@@ -677,8 +684,25 @@ export class SalesService {
       if (!businessProfiles[businessType]?.workflow?.channels.includes(input.channel)) {
         throw new BadRequestException("Choose an order type available for this business category.");
       }
+      let tableName: string | undefined;
+      if (input.restaurantTableId) {
+        if (businessType !== "RESTAURANT_CAFE" || input.channel !== "Dine-in") {
+          throw new BadRequestException("Tables are available for restaurant dine-in orders.");
+        }
+        const table = await tx.restaurantTable.findFirst({
+          where: { id: input.restaurantTableId, organizationId: tenant.organizationId, branchId: input.branchId },
+        });
+        if (!table) throw new NotFoundException("Table not found at this outlet.");
+        const claimed = await tx.restaurantTable.updateMany({
+          where: { id: table.id, status: { in: ["VACANT", "RESERVED", "OCCUPIED"] }, sales: { none: { status: "HELD" } } },
+          data: { status: "OCCUPIED" },
+        });
+        if (!claimed.count) throw new ConflictException("This table is unavailable or already has an open bill.");
+        tableName = `${table.area} · ${table.name}`;
+      }
       return this.saveHeld(tx, tenant, userId, input, {
-        category: businessType, channel: input.channel, reference: input.reference, discount: input.discount,
+        category: businessType, channel: input.channel, reference: tableName ?? input.reference,
+        discount: input.discount, restaurantTableId: input.restaurantTableId,
       });
     });
   }
@@ -690,11 +714,179 @@ export class SalesService {
     return { businessType, profiles: businessProfiles };
   }
 
+  splitRestaurantBill(
+    tenant: TenantContext, userId: string, saleId: string,
+    lines: { itemId: string; quantity: string }[], key: string,
+  ) {
+    return this.idempotent(tenant.organizationId, `restaurant.split:${saleId}`, key, lines, async (tx) => {
+      const sale = await this.editableRestaurantBill(tx, tenant, saleId);
+      if (sale.splitFromSaleId) throw new ConflictException("Use the original table bill to create another split.");
+      const quantities = new Map(lines.map((line) => [line.itemId, new Prisma.Decimal(line.quantity)]));
+      if (quantities.size !== lines.length || lines.some((line) => !sale.items.some((item) => item.id === line.itemId))) {
+        throw new BadRequestException("Select distinct items from this bill.");
+      }
+      const retained: Prisma.SaleItemUncheckedCreateWithoutSaleInput[] = [];
+      const separated: Prisma.SaleItemUncheckedCreateWithoutSaleInput[] = [];
+      for (const item of sale.items) {
+        const { id, saleId: _saleId, createdAt: _createdAt, kitchenIngredients, ...rest } = item;
+        const snapshot = { ...rest, kitchenIngredients: kitchenIngredients ?? Prisma.DbNull };
+        const quantity = quantities.get(id);
+        if (!quantity) {
+          retained.push(snapshot);
+          continue;
+        }
+        if (quantity.lte(0) || quantity.gt(item.quantity)) throw new BadRequestException("The split quantity must be within the item quantity.");
+        const left = item.quantity.minus(quantity);
+        const portion = left.isZero() ? snapshot : this.restaurantLinePortion(snapshot, quantity);
+        separated.push(portion);
+        if (!left.isZero()) {
+          const remainder = this.restaurantLinePortion(snapshot, left);
+          if (remainder.totalMinor + portion.totalMinor !== item.totalMinor || remainder.taxMinor + (portion.taxMinor ?? 0) !== item.taxMinor) {
+            throw new ConflictException("This quantity would change the bill through rounding. Move the whole line.");
+          }
+          retained.push(remainder);
+        }
+      }
+      if (!retained.length) throw new BadRequestException("Keep at least one line on the original bill.");
+      const sourceTotals = this.restaurantBillTotals(retained);
+      const root = await tx.sale.update({
+        where: { id: saleId }, data: { ...sourceTotals, orderUpdatedAt: new Date(), items: { deleteMany: {}, create: retained } },
+      });
+      const part = await tx.sale.create({ data: {
+        organizationId: tenant.organizationId, branchId: sale.branchId, locationId: sale.locationId,
+        createdBy: userId, status: "HELD", orderCategory: "RESTAURANT_CAFE", orderChannel: sale.orderChannel,
+        orderStage: "FULFILLED", orderUpdatedAt: new Date(), splitFromSaleId: sale.id,
+        orderReference: `${sale.orderReference ?? "Guest"} · Split`, currency: sale.currency, customerId: sale.customerId,
+        customerName: sale.customerName, customerPhone: sale.customerPhone, deviceId: sale.deviceId,
+        ...this.restaurantBillTotals(separated), items: { create: separated },
+      } });
+      await this.audit(tx, tenant.organizationId, userId, "RESTAURANT_BILL_SPLIT", root.id, { splitId: part.id, lines });
+      return { original: await this.saleDetail(tx, tenant, root.id), split: await this.saleDetail(tx, tenant, part.id) };
+    });
+  }
+
+  mergeRestaurantBill(tenant: TenantContext, userId: string, targetId: string, sourceId: string, key: string) {
+    if (targetId === sourceId) throw new BadRequestException("Choose a different bill to merge.");
+    return this.idempotent(tenant.organizationId, `restaurant.merge:${targetId}`, key, { sourceId }, async (tx) => {
+      const target = await this.editableRestaurantBill(tx, tenant, targetId);
+      const source = await this.editableRestaurantBill(tx, tenant, sourceId);
+      if (source.branchId !== target.branchId || source.locationId !== target.locationId ||
+          source.orderChannel !== target.orderChannel || source.currency !== target.currency ||
+          source.customerId !== target.customerId || source.customerName !== target.customerName || source.customerPhone !== target.customerPhone) {
+        throw new ConflictException("The bills must have the same outlet, channel, stock location, currency and customer.");
+      }
+      const siblings = source.splitFromSaleId === target.id;
+      if (source.orderChannel === "Delivery" && !siblings) {
+        throw new ConflictException("Settle separate delivery orders individually to preserve their dispatch records.");
+      }
+      if (target.splitFromSaleId || (source.splitFromSaleId && !siblings) ||
+          (!siblings && await tx.sale.count({ where: { splitFromSaleId: { in: [source.id, target.id] }, status: "HELD" } }))) {
+        throw new ConflictException("Merge split bills back into their original bill before merging with another check.");
+      }
+      const combined = new Map<string, Prisma.SaleItemUncheckedCreateWithoutSaleInput>();
+      for (const item of [...target.items, ...source.items]) {
+        const { id: _id, saleId: _saleId, createdAt: _createdAt, kitchenIngredients, ...rest } = item;
+        const snapshot = { ...rest, kitchenIngredients: kitchenIngredients ?? Prisma.DbNull };
+        const lineKey = `${item.productId}:${item.variantId ?? "BASE"}:${item.staffProfileId ?? "NONE"}`;
+        const prior = combined.get(lineKey);
+        if (!prior) {
+          combined.set(lineKey, snapshot);
+          continue;
+        }
+        if (prior.unitPriceMinor !== item.unitPriceMinor || prior.unitCostMinor !== item.unitCostMinor ||
+            prior.productNameSnapshot !== item.productNameSnapshot || prior.variantNameSnapshot !== item.variantNameSnapshot ||
+            prior.skuSnapshot !== item.skuSnapshot || prior.barcodeSnapshot !== item.barcodeSnapshot ||
+            prior.etimsTaxRateBps !== item.etimsTaxRateBps || prior.etimsTaxTypeCode !== item.etimsTaxTypeCode ||
+            prior.etimsItemCode !== item.etimsItemCode || prior.etimsItemClassCode !== item.etimsItemClassCode ||
+            prior.etimsPackageUnitCode !== item.etimsPackageUnitCode || prior.etimsQuantityUnitCode !== item.etimsQuantityUnitCode) {
+          throw new ConflictException("An overlapping line has a different price, cost or tax snapshot.");
+        }
+        const previousQuantity = typeof prior.quantity === "object" ? prior.quantity.toFixed() : prior.quantity;
+        const mergedLine = this.restaurantLinePortion(snapshot, new Prisma.Decimal(previousQuantity).plus(item.quantity));
+        if (mergedLine.totalMinor !== (prior.totalMinor ?? 0) + item.totalMinor || mergedLine.taxMinor !== (prior.taxMinor ?? 0) + item.taxMinor) {
+          throw new ConflictException("Combining these quantities would change the bill through rounding.");
+        }
+        combined.set(lineKey, mergedLine);
+      }
+      const items = [...combined.values()];
+      if (items.length > 100) throw new ConflictException("The merged check exceeds the register line limit.");
+      await tx.sale.update({ where: { id: sourceId }, data: { status: "CANCELLED", cancelledAt: new Date(), orderUpdatedAt: new Date() } });
+      if (source.restaurantTableId) await tx.restaurantTable.update({ where: { id: source.restaurantTableId }, data: { status: "UNCLEAN" } });
+      await tx.sale.update({ where: { id: targetId }, data: {
+        ...this.restaurantBillTotals(items), orderUpdatedAt: new Date(), items: { deleteMany: {}, create: items },
+      } });
+      await this.audit(tx, tenant.organizationId, userId, "RESTAURANT_BILL_MERGED", targetId, { sourceId });
+      return this.saleDetail(tx, tenant, targetId);
+    });
+  }
+
+  private async editableRestaurantBill(tx: Prisma.TransactionClient, tenant: TenantContext, id: string) {
+    const sale = await tx.sale.findFirst({ where: {
+      id, organizationId: tenant.organizationId, branchId: tenant.branchId ?? undefined,
+      status: "HELD", orderStage: "FULFILLED", orderCategory: "RESTAURANT_CAFE",
+    }, include: { items: true } });
+    if (!sale) throw new NotFoundException("Handed-over, unpaid restaurant bill not found.");
+    if (sale.discountMinor || sale.paidMinor) {
+      throw new ConflictException("Settle discounted or part-paid bills separately to preserve their totals.");
+    }
+    return sale;
+  }
+
+  private restaurantLinePortion(item: Prisma.SaleItemUncheckedCreateWithoutSaleInput, quantity: Prisma.Decimal) {
+    const totalMinor = quantity.mul(item.unitPriceMinor).toDecimalPlaces(0).toNumber();
+    return { ...item, quantity, totalMinor, grossMinor: totalMinor, taxMinor: calculateInclusiveTaxMinor(totalMinor, item.etimsTaxRateBps ?? 0) };
+  }
+
+  private restaurantBillTotals(items: Prisma.SaleItemUncheckedCreateWithoutSaleInput[]) {
+    const totalMinor = items.reduce((sum, item) => sum + item.totalMinor, 0);
+    if (totalMinor > 2_147_483_647) throw new ConflictException("The bill exceeds the supported total.");
+    return { subtotalMinor: totalMinor, totalMinor, balanceMinor: totalMinor, taxMinor: items.reduce((sum, item) => sum + (item.taxMinor ?? 0), 0) };
+  }
+
+  voidRestaurantItem(tenant: TenantContext, userId: string, saleId: string, itemId: string, reason: string) {
+    return this.serializable(async (tx) => {
+      const sale = await tx.sale.findFirst({
+        where: { id: saleId, organizationId: tenant.organizationId, branchId: tenant.branchId ?? undefined,
+          orderCategory: "RESTAURANT_CAFE", status: "HELD", orderStage: { in: ["PLACED", "IN_PROGRESS", "READY"] } },
+        include: { items: true },
+      });
+      if (!sale) throw new ConflictException("Only an open kitchen ticket can be changed before handover.");
+      if (await tx.restaurantDelivery.count({ where: { saleId, dispatchedAt: { not: null } } })) {
+        throw new ConflictException("Items cannot be removed after the order has left the outlet.");
+      }
+      const removed = sale.items.find((item) => item.id === itemId);
+      if (!removed) throw new NotFoundException("Kitchen ticket item not found.");
+      const remaining = sale.items.filter((item) => item.id !== itemId);
+      if (!remaining.length) throw new ConflictException("Cancel the entire ticket to remove its last item.");
+      const discount = sale.discountType === "FIXED" ? { type: "FIXED" as const, valueMinor: sale.discountValue! }
+        : sale.discountType === "PERCENTAGE" ? { type: "PERCENTAGE" as const, basisPoints: sale.discountValue! } : null;
+      const totals = calculateSaleTotals(remaining, discount);
+      const allocations = this.allocateDiscount(remaining, totals.discountMinor);
+      let taxMinor = 0;
+      for (const item of remaining) {
+        const discountMinor = allocations.get(item.id) ?? 0;
+        const totalMinor = item.grossMinor - discountMinor;
+        const tax = calculateInclusiveTaxMinor(totalMinor, item.etimsTaxRateBps ?? 0);
+        taxMinor += tax;
+        await tx.saleItem.update({ where: { id: item.id }, data: { discountMinor, totalMinor, taxMinor: tax } });
+      }
+      await tx.saleItem.delete({ where: { id: itemId } });
+      await tx.sale.update({ where: { id: sale.id }, data: {
+        ...totals, taxMinor, balanceMinor: totals.totalMinor, orderUpdatedAt: new Date(),
+      } });
+      await this.audit(tx, tenant.organizationId, userId, "RESTAURANT_KOT_ITEM_VOIDED", sale.id, {
+        itemId, productId: removed.productId, productName: removed.productNameSnapshot, quantity: removed.quantity.toString(), reason,
+      });
+      return this.saleDetail(tx, tenant, sale.id);
+    });
+  }
+
   private async saveHeld(
     tx: Transaction, tenant: TenantContext, userId: string, input: HoldSaleInput,
-    order?: { category: Prisma.SaleUncheckedCreateInput["orderCategory"]; channel: string; reference: string; discount?: DiscountInput | null },
+    order?: { category: Prisma.SaleUncheckedCreateInput["orderCategory"]; channel: string; reference: string; discount?: DiscountInput | null; restaurantTableId?: string },
   ) {
       this.assertBranchScope(tenant, input.branchId);
+      await requirePublishedProducts(tx, tenant.organizationId, input.branchId, input.items.map((item) => item.productId));
       const location = await this.activeBranchLocation(
         tx,
         tenant.organizationId,
@@ -748,10 +940,41 @@ export class SalesService {
           ...(order && {
             orderStage: "PLACED", orderCategory: order.category, orderChannel: order.channel,
             orderReference: order.reference, orderUpdatedAt: new Date(), balanceMinor: totals.totalMinor,
+            restaurantTableId: order.restaurantTableId,
           }),
         },
       });
-      await this.replaceItems(tx, tenant.organizationId, sale.id, lines);
+      const kitchenStations = new Map<string, string>();
+      const recipes = new Map<string, RecipeSnapshot>();
+      if (order?.category === "RESTAURANT_CAFE") {
+        const routes = await tx.restaurantKitchenRoute.findMany({ where: { branchId: sale.branchId } });
+        if (routes.length) {
+          const stationByCategory = new Map(routes.map((route) => [route.categoryId, route.station]));
+          const products = await tx.product.findMany({
+            where: { organizationId: tenant.organizationId, id: { in: lines.map((line) => line.productId) } },
+            select: { id: true, categoryId: true },
+          });
+          for (const product of products) {
+            const station = stationByCategory.get(product.categoryId ?? "");
+            if (station) kitchenStations.set(product.id, station);
+          }
+        }
+        const ingredients = await tx.restaurantRecipeIngredient.findMany({
+          where: { menuProduct: { organizationId: tenant.organizationId, id: { in: lines.map((line) => line.productId) } } },
+          orderBy: { ingredientId: "asc" },
+        });
+        for (const ingredient of ingredients) {
+          const previous = recipes.get(ingredient.menuProductId) ?? [];
+          recipes.set(ingredient.menuProductId, [...previous, { productId: ingredient.ingredientId, quantity: ingredient.quantity.toString() }]);
+        }
+        for (const line of lines) {
+          const recipe = recipes.get(line.productId) ?? [];
+          if (recipe.some((ingredient) => line.quantity.mul(ingredient.quantity).decimalPlaces() > 4)) {
+            throw new BadRequestException("The order quantity would require ingredients below the stock unit precision.");
+          }
+        }
+      }
+      await this.replaceItems(tx, tenant.organizationId, sale.id, lines, kitchenStations, recipes);
       await this.audit(
         tx,
         tenant.organizationId,
@@ -783,8 +1006,16 @@ export class SalesService {
         if (!order) throw new NotFoundException("Order not found in this register’s scope.");
         throw new ConflictException("The order has changed. Refresh the queue and check its current status.");
       }
-      if (next === "FULFILLED") {
+      if (next === "IN_PROGRESS") {
         const sale = await tx.sale.findUniqueOrThrow({ where: { id: saleId }, include: { items: true } });
+        if (sale.orderCategory === "RESTAURANT_CAFE") await this.issueRecipeStock(tx, tenant, userId, sale);
+      }
+      if (next === "FULFILLED") {
+        const sale = await tx.sale.findUniqueOrThrow({ where: { id: saleId }, include: { items: true, restaurantDelivery: true } });
+        if (sale.restaurantDelivery) {
+          if (!sale.restaurantDelivery.dispatchedAt) throw new ConflictException("Dispatch this assigned delivery before confirming handover.");
+          await tx.restaurantDelivery.update({ where: { saleId }, data: { deliveredAt: new Date() } });
+        }
         const lines = await this.resolveLines(tx, tenant.organizationId, sale.items.map((item) => ({
           productId: item.productId, variantId: item.variantId, staffProfileId: item.staffProfileId, quantity: item.quantity.toString(),
         })));
@@ -793,6 +1024,32 @@ export class SalesService {
       await this.audit(tx, tenant.organizationId, userId, "POS_ORDER_ADVANCED", saleId, { from, to: next });
       return this.saleDetail(tx, tenant, saleId);
     });
+  }
+
+  private async issueRecipeStock(
+    tx: Transaction, tenant: TenantContext, userId: string, sale: Prisma.SaleGetPayload<{ include: { items: true } }>,
+  ) {
+    const quantities = new Map<string, Prisma.Decimal>();
+    for (const item of sale.items) {
+      if (!item.kitchenIngredients) continue;
+      for (const ingredient of recipeSnapshot.parse(item.kitchenIngredients)) {
+        const total = (quantities.get(ingredient.productId) ?? new Prisma.Decimal(0)).plus(item.quantity.mul(ingredient.quantity));
+        if (total.gte("100000000000000")) throw new ConflictException("The recipe exceeds the supported stock quantity.");
+        quantities.set(ingredient.productId, total);
+      }
+    }
+    if (!quantities.size) return;
+    const lines = await this.resolveLines(tx, tenant.organizationId, [...quantities.entries()]
+      .sort(([left], [right]) => left.localeCompare(right))
+      .map(([productId, quantity]) => ({ productId, quantity: quantity.toString() })));
+    await this.assertOrderStock(tx, tenant.organizationId, sale.locationId, lines, true);
+    for (const line of lines) {
+      if (!line.tracked) throw new ConflictException(`${line.productNameSnapshot} must be a tracked stock item to use it in a recipe.`);
+      await this.inventory.postKitchenConsumption(tx, tenant, {
+        branchId: sale.branchId, locationId: sale.locationId, productId: line.productId,
+        quantity: line.quantity, unitCostMinor: line.unitCostMinor, userId, saleId: sale.id,
+      });
+    }
   }
 
   completeHeld(
@@ -832,6 +1089,9 @@ export class SalesService {
         if (held.orderStage && input.discount) {
           throw new BadRequestException("The discount was fixed when the order was placed.");
         }
+        if (await tx.sale.count({ where: { splitFromSaleId: held.id, status: "HELD" } })) {
+          throw new ConflictException("Settle the split bills before closing the original check.");
+        }
         const orderDiscount = held.discountType === "FIXED" ? { type: "FIXED" as const, valueMinor: held.discountValue! }
           : held.discountType === "PERCENTAGE" ? { type: "PERCENTAGE" as const, basisPoints: held.discountValue! } : null;
         const checkout: CheckoutInput = {
@@ -853,6 +1113,7 @@ export class SalesService {
         const orderOptions = held.orderStage ? {
           ...options,
           queuedOrderTotalMinor: held.totalMinor,
+          queuedRestaurantOrder: held.orderCategory === "RESTAURANT_CAFE" ? held : undefined,
           priceOverrides: new Map(held.items.map((item) => [
             `${item.productId}:${item.variantId ?? "BASE"}:${item.staffProfileId ?? "NONE"}`, item.unitPriceMinor,
           ])),
@@ -1037,7 +1298,7 @@ export class SalesService {
     );
   }
 
-  async cancel(tenant: TenantContext, userId: string, saleId: string) {
+  async cancel(tenant: TenantContext, userId: string, saleId: string, reason?: string, deliveryReturned = false) {
     return this.serializable(async (tx) => {
       const sale = await tx.sale.findFirst({
         where: { id: saleId, organizationId: tenant.organizationId },
@@ -1049,6 +1310,16 @@ export class SalesService {
         });
       this.assertBranchScope(tenant, sale.branchId);
       if (sale.orderStage === "FULFILLED") throw new ConflictException("A handed-over order must be settled before a reversal can be recorded.");
+      const inTransit = await tx.restaurantDelivery.findFirst({
+        where: { saleId, dispatchedAt: { not: null }, deliveredAt: null },
+        select: { saleId: true },
+      });
+      if (inTransit && !deliveryReturned) {
+        throw new ConflictException("This delivery has left the outlet. Record its outcome before reversing it.");
+      }
+      if (deliveryReturned && (!inTransit || !reason)) {
+        throw new ConflictException("A dispatched order and a return reason are required.");
+      }
       const claimed = await tx.sale.updateMany({
         where: { id: sale.id, status: { in: ["DRAFT", "HELD"] }, orderStage: sale.orderStage },
         data: { status: "CANCELLED", cancelledAt: new Date() },
@@ -1058,13 +1329,16 @@ export class SalesService {
           code: "INVALID_SALE_TRANSITION",
           message: "Completed or cancelled sales cannot be cancelled here.",
         });
+      if (sale.restaurantTableId) await tx.restaurantTable.update({
+        where: { id: sale.restaurantTableId }, data: { status: "UNCLEAN" },
+      });
       await this.audit(
         tx,
         tenant.organizationId,
         userId,
-        sale.orderStage ? "POS_ORDER_CANCELLED" : "SALE_DRAFT_CANCELLED",
+        deliveryReturned ? "RESTAURANT_DELIVERY_RETURNED" : sale.orderStage ? "POS_ORDER_CANCELLED" : "SALE_DRAFT_CANCELLED",
         sale.id,
-        { branchId: sale.branchId },
+        { branchId: sale.branchId, ...(reason && { reason }) },
       );
       return this.saleDetail(tx, tenant, sale.id);
     });
@@ -1074,7 +1348,7 @@ export class SalesService {
     return this.list(tenant, { ...input, status: "HELD" }, false);
   }
 
-  async list(tenant: TenantContext, input: SalesListInput, orders?: boolean) {
+  async list(tenant: TenantContext, input: SalesListInput & { restaurant?: "true"; orderStage?: (typeof orderStages)[number] }, orders?: boolean) {
     this.assertBranchScope(tenant, input.branchId);
     const where: Prisma.SaleWhereInput = {
       organizationId: tenant.organizationId,
@@ -1085,6 +1359,8 @@ export class SalesService {
           : {}),
       ...(input.status ? { status: input.status } : {}),
       ...(orders === undefined ? {} : { orderStage: orders ? { not: null } : null }),
+      ...(input.restaurant ? { orderCategory: "RESTAURANT_CAFE" } : {}),
+      ...(input.orderStage ? { orderStage: input.orderStage } : {}),
       ...(input.paymentMethod
         ? {
             payments: {
@@ -1403,9 +1679,14 @@ export class SalesService {
             "Loyalty points have already been awarded for this sale.",
           );
         }
-        return { memberName: existing.memberName, points: existing.points };
+        return { memberName: existing.memberName, points: existing.points, expiresAt: existing.expiresAt };
       }
-      const points = Math.floor(sale.totalMinor / 10_000);
+      const policy = await tx.organization.findUniqueOrThrow({
+        where: { id: tenant.organizationId },
+        select: { loyaltyEnabled: true, loyaltyStepMinor: true, loyaltyPointsPerStep: true, loyaltyExpiryDays: true },
+      });
+      if (!policy.loyaltyEnabled) throw new ConflictException("This business has paused new loyalty points.");
+      const points = Math.floor(sale.totalMinor / policy.loyaltyStepMinor) * policy.loyaltyPointsPerStep;
       if (
         sale.status !== "COMPLETED" ||
         sale.paymentStatus !== "PAID" ||
@@ -1413,7 +1694,7 @@ export class SalesService {
         points < 1
       ) {
         throw new ConflictException(
-          "Loyalty points apply to completed, paid sales of Ksh 100 or more.",
+          `Loyalty points apply to completed, paid sales of Ksh ${(policy.loyaltyStepMinor / 100).toFixed(2)} or more.`,
         );
       }
       const members = await this.loyaltyMembers(
@@ -1437,6 +1718,7 @@ export class SalesService {
           memberPhone,
           memberName: member.name,
           points,
+          expiresAt: policy.loyaltyExpiryDays ? new Date(Date.now() + policy.loyaltyExpiryDays * 86_400_000) : null,
         },
         skipDuplicates: true,
       });
@@ -1460,7 +1742,7 @@ export class SalesService {
           },
         });
       }
-      return { memberName: award.memberName, points: award.points };
+      return { memberName: award.memberName, points: award.points, expiresAt: award.expiresAt };
     });
   }
 
@@ -1522,11 +1804,16 @@ export class SalesService {
     options?: FinalizeOptions,
   ) {
     this.assertBranchScope(tenant, input.branchId);
-    const location = await this.activeBranchLocation(
-      tx,
-      tenant.organizationId,
-      input.branchId,
-    );
+    const queuedRestaurant = options?.queuedRestaurantOrder;
+    if (!existingSaleId && !options?.offline && !options?.priceOverrides)
+      await requirePublishedProducts(tx, tenant.organizationId, input.branchId, input.items.map((item) => item.productId));
+    const location = queuedRestaurant
+      ? await tx.stockLocation.findFirst({
+          where: { id: queuedRestaurant.locationId, organizationId: tenant.organizationId, branchId: input.branchId, isActive: true },
+          select: { id: true },
+        })
+      : await this.activeBranchLocation(tx, tenant.organizationId, input.branchId);
+    if (!location) throw new ConflictException("Reactivate this order’s original stock location before settlement.");
     await this.assertDevice(
       tx,
       tenant.organizationId,
@@ -1539,6 +1826,12 @@ export class SalesService {
       input.items,
       options?.priceOverrides,
     );
+    if (queuedRestaurant) {
+      for (const [index, line] of lines.entries()) {
+        const snapshot = queuedRestaurant.items[index]!;
+        Object.assign(line, snapshot, { etimsTaxRateBps: snapshot.etimsTaxRateBps ?? 0 });
+      }
+    }
     await this.assertOrderStock(tx, tenant.organizationId, location.id, lines, options?.queuedOrderTotalMinor != null, existingSaleId);
     const fiscal = await this.assertFiscalReadiness(
       tx,
@@ -1552,7 +1845,14 @@ export class SalesService {
       input.branchId,
       lines,
     );
-    const totals = this.calculate(lines, input.discount ?? null);
+    const totals = queuedRestaurant ? {
+      subtotalMinor: queuedRestaurant.subtotalMinor,
+      discountMinor: queuedRestaurant.discountMinor,
+      discountType: queuedRestaurant.discountType,
+      discountValue: queuedRestaurant.discountValue,
+      taxMinor: queuedRestaurant.taxMinor,
+      totalMinor: queuedRestaurant.totalMinor,
+    } : this.calculate(lines, input.discount ?? null);
     if (options?.queuedOrderTotalMinor != null && totals.totalMinor !== options.queuedOrderTotalMinor) {
       throw new ConflictException("The order amount no longer matches its saved ticket. Review the order before taking payment.");
     }
@@ -1665,7 +1965,7 @@ export class SalesService {
             ...totals,
           },
         });
-    await this.replaceItems(tx, tenant.organizationId, sale.id, lines);
+    if (!queuedRestaurant) await this.replaceItems(tx, tenant.organizationId, sale.id, lines);
     if (options?.failAfterSale) throw new Error("PHASE3_TEST_ROLLBACK");
     for (const line of lines)
       if (line.tracked)
@@ -1794,6 +2094,9 @@ export class SalesService {
         fiscal,
       );
     }
+    if (sale.restaurantTableId) await tx.restaurantTable.update({
+      where: { id: sale.restaurantTableId }, data: { status: "UNCLEAN" },
+    });
     return this.saleDetail(tx, tenant, sale.id);
   }
 
@@ -2022,7 +2325,7 @@ export class SalesService {
     }
   }
 
-  private allocateDiscount(lines: ResolvedLine[], discountMinor: number) {
+  private allocateDiscount(lines: Pick<ResolvedLine, "id" | "grossMinor">[], discountMinor: number) {
     const allocations = new Map<string, number>();
     const subtotal = lines.reduce((sum, line) => sum + line.grossMinor, 0);
     let allocated = 0;
@@ -2185,6 +2488,8 @@ export class SalesService {
     organizationId: string,
     saleId: string,
     lines: ResolvedLine[],
+    kitchenStations?: ReadonlyMap<string, string>,
+    recipes?: ReadonlyMap<string, RecipeSnapshot>,
   ) {
     await tx.saleItem.deleteMany({ where: { saleId } });
     await tx.saleItem.createMany({
@@ -2206,6 +2511,8 @@ export class SalesService {
         discountMinor: line.discountMinor,
         taxMinor: line.taxMinor,
         totalMinor: line.totalMinor,
+        kitchenStation: kitchenStations?.get(line.productId),
+        kitchenIngredients: recipes?.get(line.productId),
         etimsItemCode: line.etimsItemCode,
         etimsItemClassCode: line.etimsItemClassCode,
         etimsTaxTypeCode: line.etimsTaxTypeCode,
@@ -2695,7 +3002,7 @@ export class SalesService {
         ...(tenant.branchId ? { branchId: tenant.branchId } : {}),
       },
       include: {
-        loyaltyAward: { select: { memberName: true, points: true } },
+        loyaltyAward: { select: { memberName: true, points: true, expiresAt: true } },
         items: {
           orderBy: { createdAt: "asc" },
           include: {

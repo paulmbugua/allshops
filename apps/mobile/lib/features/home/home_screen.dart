@@ -1,9 +1,14 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
+import 'package:flutter/gestures.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../app.dart';
 import '../../core/models.dart';
 import '../appointments/appointments_screen.dart';
 import '../auth/welcome_screen.dart';
+import '../auth/login_screen.dart';
 import '../business/business_details_screen.dart';
 import '../modules/module_config.dart';
 import '../modules/module_screen.dart';
@@ -24,8 +29,110 @@ class HomeScreen extends ConsumerStatefulWidget {
   ConsumerState<HomeScreen> createState() => _HomeScreenState();
 }
 
-class _HomeScreenState extends ConsumerState<HomeScreen> {
+class _HomeScreenState extends ConsumerState<HomeScreen>
+    with WidgetsBindingObserver {
   int index = 0;
+  Timer? idleTimer;
+  DateTime lastActivity = DateTime.now();
+  Duration idleDuration = const Duration(minutes: 5);
+  bool locking = false;
+  bool get idleLockEnabled => widget.membership.role == 'CASHIER';
+
+  @override
+  void initState() {
+    super.initState();
+    if (!idleLockEnabled) return;
+    WidgetsBinding.instance.addObserver(this);
+    GestureBinding.instance.pointerRouter.addGlobalRoute(_registerPointer);
+    HardwareKeyboard.instance.addHandler(_registerKey);
+    _trackActivity();
+    unawaited(_loadIdleTimeout());
+  }
+
+  Future<void> _loadIdleTimeout() async {
+    try {
+      final business = await ref
+          .read(apiProvider)
+          .get<Map<String, dynamic>>(
+            '/organizations/${widget.membership.organizationId}',
+          );
+      final minutes = business['idleTimeoutMinutes'];
+      if (!mounted || minutes is! int || minutes < 1 || minutes > 120) return;
+      idleDuration = Duration(minutes: minutes);
+      _scheduleIdleLock();
+    } catch (_) {
+      // The default timeout applies when the business settings are offline.
+    }
+  }
+
+  void _trackActivity() {
+    if (!idleLockEnabled || locking) return;
+    lastActivity = DateTime.now();
+    _scheduleIdleLock();
+  }
+
+  void _registerPointer(PointerEvent event) {
+    if (event is PointerDownEvent ||
+        event is PointerSignalEvent ||
+        event is PointerMoveEvent) {
+      _trackActivity();
+    }
+  }
+
+  bool _registerKey(KeyEvent event) {
+    _trackActivity();
+    return false;
+  }
+
+  void _scheduleIdleLock() {
+    if (locking) return;
+    idleTimer?.cancel();
+    final remaining = idleDuration - DateTime.now().difference(lastActivity);
+    idleTimer = Timer(
+      remaining.isNegative ? Duration.zero : remaining,
+      _lockRegister,
+    );
+  }
+
+  Future<void> _lockRegister() async {
+    if (!mounted || locking) return;
+    locking = true;
+    final api = ref.read(apiProvider);
+    final organizationId = widget.membership.organizationId;
+    final navigator = Navigator.of(context);
+    // Remove operational routes immediately so they cannot be reached with Back.
+    final clearingSession = api.logout();
+    navigator.pushAndRemoveUntil<void>(
+      MaterialPageRoute(
+        builder: (_) => LoginScreen(
+          registerOrganizationId: organizationId,
+          clearingSession: clearingSession,
+        ),
+      ),
+      (_) => false,
+    );
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      _scheduleIdleLock();
+    } else {
+      idleTimer?.cancel();
+    }
+  }
+
+  @override
+  void dispose() {
+    idleTimer?.cancel();
+    if (idleLockEnabled) {
+      WidgetsBinding.instance.removeObserver(this);
+      GestureBinding.instance.pointerRouter.removeGlobalRoute(_registerPointer);
+      HardwareKeyboard.instance.removeHandler(_registerKey);
+    }
+    super.dispose();
+  }
+
   @override
   Widget build(BuildContext context) {
     final canUsePos = widget.membership.hasAllPermissions(const [

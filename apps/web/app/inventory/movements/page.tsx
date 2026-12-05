@@ -31,10 +31,14 @@ export default function MovementsPage() {
   }, [organizationId]);
   async function load() {
     if (!organizationId) return;
+    const query = new URLSearchParams({ pageSize: "50" });
+    const branchId = new URLSearchParams(window.location.search).get("branchId");
+    if (branchId) query.set("branchId", branchId);
+    if (type) query.set("movementType", type);
     try {
       setResult(
         await api<Paged<Movement>>(
-          `/organizations/${organizationId}/inventory/movements?pageSize=50${type ? `&movementType=${type}` : ""}`,
+          `/organizations/${organizationId}/inventory/movements?${query}`,
         ),
       );
     } catch (error) {
@@ -56,6 +60,8 @@ export default function MovementsPage() {
               "OPENING",
               "ADJUSTMENT_IN",
               "ADJUSTMENT_OUT",
+              "KITCHEN_CONSUMPTION",
+              "KITCHEN_WASTE",
               "TRANSFER_IN",
               "TRANSFER_OUT",
             ].map((value) => (

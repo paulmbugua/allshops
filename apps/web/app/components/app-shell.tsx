@@ -28,6 +28,7 @@ export function AppShell({
 }) {
   const [membership, setMembership] = useState<Membership>();
   const [idleTimeoutMinutes, setIdleTimeoutMinutes] = useState(5);
+  const [restaurant, setRestaurant] = useState(false);
   const [brand, setBrand] = useState({ primary: "#0F6FC6", accent: "#64748B" });
   const { t } = useLanguage();
   const pathname = usePathname();
@@ -41,12 +42,14 @@ export function AppShell({
         );
         return api<{
           idleTimeoutMinutes: number;
+          businessType: string;
           brandPrimaryColor?: string;
           brandAccentColor?: string;
         }>(`/organizations/${organizationId}`);
       })
       .then((organization) => {
         setIdleTimeoutMinutes(organization.idleTimeoutMinutes);
+        setRestaurant(organization.businessType === "RESTAURANT_CAFE");
         // All operational surfaces use the same high-contrast blue/grey system.
         // Tenant colours remain stored for branded documents and receipts.
         setBrand({ primary: "#0F6FC6", accent: "#64748B" });
@@ -71,9 +74,9 @@ export function AppShell({
       new Promise((resolve) => window.setTimeout(resolve, 2_000)),
     ]);
     clearSession();
-    window.location.assign(
+    window.location.replace(
       organizationId
-        ? `/welcome?organization=${encodeURIComponent(organizationId)}&reason=${reason}`
+        ? `/${reason === "idle" && membership?.role === "CASHIER" ? "login" : "welcome"}?organization=${encodeURIComponent(organizationId)}&reason=${reason}`
         : "/",
     );
   }
@@ -125,6 +128,7 @@ export function AppShell({
           {can("sync.read") && (
             <Link href="/pos/sync">{t("Offline sync")}</Link>
           )}
+          {restaurant && can("sale.read") && <Link href="/restaurant">Restaurant</Link>}
           {can("sale.read") && <Link href="/sales">{t("Sales history")}</Link>}
           {can("organization.read") && any("sale.read", "shift.read", "report.export", "purchase.read") && (
             <Link href="/print-centre">Print Centre</Link>

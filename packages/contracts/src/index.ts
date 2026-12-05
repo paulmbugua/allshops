@@ -191,6 +191,8 @@ export const stockMovementTypeSchema = z.enum([
   "OPENING",
   "ADJUSTMENT_IN",
   "ADJUSTMENT_OUT",
+  "KITCHEN_CONSUMPTION",
+  "KITCHEN_WASTE",
   "TRANSFER_IN",
   "TRANSFER_OUT",
   "SALE",
@@ -484,6 +486,7 @@ export const completeHeldSaleSchema = z.object({
   payments: z.array(paymentInputSchema).max(10).default([]),
 });
 export const placePosOrderSchema = holdSaleSchema.extend({
+  restaurantTableId: identifier.optional(),
   channel: z.string().trim().min(1).max(40),
   reference: z.string().trim().min(1).max(120),
   discount: discountSchema.nullable().optional(),
@@ -1071,17 +1074,7 @@ export const inventoryReportFilterSchema = z.object({
 export const movementReportFilterSchema = reportDateRangeSchema.and(
   z.object({
     productId: identifier.optional(),
-    movementType: z
-      .enum([
-        "OPENING",
-        "ADJUSTMENT_IN",
-        "ADJUSTMENT_OUT",
-        "TRANSFER_IN",
-        "TRANSFER_OUT",
-        "SALE",
-        "PURCHASE",
-      ])
-      .optional(),
+    movementType: stockMovementTypeSchema.optional(),
   }),
 );
 export const commissionReportFilterSchema = reportDateRangeSchema.and(

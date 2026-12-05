@@ -165,6 +165,7 @@ class _PosOrdersScreenState extends State<PosOrdersScreen> {
   String? error;
   Map<String, dynamic>? ticket, sale;
   String? attemptPayload, attemptKey;
+  final billAttempts = <String, String>{};
   String get base => '/organizations/${widget.organizationId}';
 
   @override
@@ -253,6 +254,160 @@ class _PosOrdersScreenState extends State<PosOrdersScreen> {
       ticket = null;
     });
     if (mounted && ticket == null) await refresh(1);
+  }
+
+  Future<void> splitCheck(Map<String, dynamic> order) async {
+    final lines = <String, String>{};
+    final form = GlobalKey<FormState>();
+    final selection = await showDialog<List<Map<String, String>>>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Split guest check'),
+        content: Form(
+          key: form,
+          child: SizedBox(
+            width: 400,
+            child: ListView(
+              shrinkWrap: true,
+              children: [
+                const Text('Enter the quantities to move to a separate check.'),
+                for (final item in order['items'] as List)
+                  TextFormField(
+                    keyboardType: const TextInputType.numberWithOptions(
+                      decimal: true,
+                    ),
+                    decoration: InputDecoration(
+                      labelText:
+                          '${item['productNameSnapshot']} · ${item['quantity']} available',
+                    ),
+                    onChanged: (value) =>
+                        lines[item['id'] as String] = value.trim(),
+                    validator: (value) {
+                      final entry = value?.trim() ?? '';
+                      if (entry.isEmpty) return null;
+                      final quantity = double.tryParse(entry);
+                      final maximum = double.parse(item['quantity'].toString());
+                      return RegExp(
+                                r'^\d{1,12}(?:\.\d{1,4})?$',
+                              ).hasMatch(entry) &&
+                              quantity != null &&
+                              quantity > 0 &&
+                              quantity <= maximum
+                          ? null
+                          : 'Enter a quantity up to ${item['quantity']}.';
+                    },
+                  ),
+              ],
+            ),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () {
+              if (!(form.currentState?.validate() ?? false)) return;
+              final selected = [
+                for (final line in lines.entries)
+                  if (line.value.isNotEmpty)
+                    {'itemId': line.key, 'quantity': line.value},
+              ]..sort((a, b) => a['itemId']!.compareTo(b['itemId']!));
+              if (selected.isNotEmpty) Navigator.pop(dialogContext, selected);
+            },
+            child: const Text('Create split check'),
+          ),
+        ],
+      ),
+    );
+    if (selection == null || !mounted) return;
+    await run(() async {
+      final result = await changeBill(order, 'split', {'lines': selection});
+      ticket = result['split'] as Map<String, dynamic>;
+    });
+  }
+
+  Future<void> mergeChecks(Map<String, dynamic> order) async {
+    final candidates = <Map<String, dynamic>>[];
+    var loaded = false;
+    await run(() async {
+      final queue = await widget.api.get<Map<String, dynamic>>(
+        '$base/pos/orders',
+        query: {
+          'branchId': widget.branchId,
+          'restaurant': true,
+          'orderStage': 'FULFILLED',
+          'pageSize': 100,
+        },
+      );
+      candidates.addAll(
+        (queue['items'] as List).cast<Map<String, dynamic>>().where(
+          (candidate) =>
+              candidate['id'] != order['id'] &&
+              candidate['orderChannel'] == order['orderChannel'] &&
+              (candidate['splitFromSaleId'] == order['id'] ||
+                  (candidate['splitFromSaleId'] == null &&
+                      order['orderChannel'] != 'Delivery')) &&
+              (candidate['discountMinor'] as int? ?? 0) == 0,
+        ),
+      );
+      loaded = true;
+    });
+    if (!mounted || !loaded) return;
+    final selected = await showDialog<String>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Merge unpaid checks'),
+        content: SizedBox(
+          width: 400,
+          child: candidates.isEmpty
+              ? const Text('No eligible checks in this outlet.')
+              : ListView(
+                  shrinkWrap: true,
+                  children: [
+                    for (final candidate in candidates)
+                      ListTile(
+                        title: Text(candidate['orderReference'].toString()),
+                        subtitle: Text(orderMoney(candidate['totalMinor'])),
+                        onTap: () => Navigator.pop(
+                          dialogContext,
+                          candidate['id'] as String,
+                        ),
+                      ),
+                  ],
+                ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext),
+            child: const Text('Cancel'),
+          ),
+        ],
+      ),
+    );
+    if (selected == null || !mounted) return;
+    await run(
+      () async =>
+          ticket = await changeBill(order, 'merge', {'sourceId': selected}),
+    );
+  }
+
+  Future<Map<String, dynamic>> changeBill(
+    Map<String, dynamic> order,
+    String operation,
+    Map<String, Object> payload,
+  ) async {
+    final endpoint = '$base/pos/orders/${order['id']}/$operation';
+    final attempt = '$endpoint:${jsonEncode(payload)}';
+    final key = billAttempts.putIfAbsent(attempt, () => const Uuid().v4());
+    final result = await widget.api.post<Map<String, dynamic>>(
+      endpoint,
+      data: payload,
+      headers: {'Idempotency-Key': key},
+    );
+    billAttempts.remove(attempt);
+    return result;
   }
 
   Future<void> pay(Map<String, dynamic> order) async {
@@ -496,6 +651,25 @@ class _PosOrdersScreenState extends State<PosOrdersScreen> {
                 orderMoney(order['totalMinor']),
                 style: Theme.of(context).textTheme.headlineSmall,
               ),
+              if (stage == 3 &&
+                  widget.canPay &&
+                  widget.canAdvance &&
+                  order['orderCategory'] == 'RESTAURANT_CAFE' &&
+                  order['splitFromSaleId'] == null &&
+                  (order['discountMinor'] as int? ?? 0) == 0)
+                Wrap(
+                  spacing: 8,
+                  children: [
+                    OutlinedButton(
+                      onPressed: busy ? null : () => splitCheck(order),
+                      child: const Text('Split guest check'),
+                    ),
+                    OutlinedButton(
+                      onPressed: busy ? null : () => mergeChecks(order),
+                      child: const Text('Merge unpaid checks'),
+                    ),
+                  ],
+                ),
               if (stage == 3 && widget.canPay)
                 FilledButton(
                   onPressed: busy ? null : () => pay(order),

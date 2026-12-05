@@ -154,6 +154,8 @@ enum StockMovementType {
   OPENING
   ADJUSTMENT_IN
   ADJUSTMENT_OUT
+  KITCHEN_CONSUMPTION
+  KITCHEN_WASTE
   TRANSFER_IN
   TRANSFER_OUT
   SALE
@@ -334,6 +336,10 @@ enum FiscalOutboxStatus {
 }
 
 model Organization {
+  loyaltyEnabled     Boolean @default(true)
+  loyaltyStepMinor   Int @default(10000)
+  loyaltyPointsPerStep Int @default(1)
+  loyaltyExpiryDays  Int?
   id                 String             @id @default(uuid()) @db.Uuid
   name               String
   legalName          String?
@@ -425,6 +431,13 @@ model Organization {
 }
 
 model Branch {
+  payrollEntries RestaurantPayrollEntry[]
+  attendanceEntries RestaurantAttendance[]
+  restaurantBanquets RestaurantBanquet[]
+  menuPublications RestaurantMenuOutlet[]
+  restaurantKitchenRoutes RestaurantKitchenRoute[]
+  restaurantTables RestaurantTable[]
+  restaurantBookings RestaurantBooking[]
   id             String   @id @default(uuid()) @db.Uuid
   organizationId String   @db.Uuid
   name           String
@@ -982,6 +995,7 @@ model AuditLog {
 }
 
 model Category {
+  restaurantKitchenRoutes RestaurantKitchenRoute[]
   id             String   @id @default(uuid()) @db.Uuid
   organizationId String   @db.Uuid
   parentId       String?  @db.Uuid
@@ -1042,6 +1056,10 @@ model Unit {
 }
 
 model Product {
+  limitToPublishedOutlets Boolean @default(false)
+  publishedOutlets RestaurantMenuOutlet[]
+  restaurantRecipe RestaurantRecipeIngredient[] @relation("RestaurantRecipeMenu")
+  restaurantIngredient RestaurantRecipeIngredient[] @relation("RestaurantRecipeStock")
   id                 String      @id @default(uuid()) @db.Uuid
   organizationId     String      @db.Uuid
   categoryId         String?     @db.Uuid
@@ -1244,6 +1262,12 @@ model StockTransferItem {
 }
 
 model Sale {
+  splitFromSaleId String? @db.Uuid
+  splitFromSale   Sale? @relation("RestaurantBillSplit", fields: [splitFromSaleId], references: [id], onDelete: SetNull)
+  splitBills      Sale[] @relation("RestaurantBillSplit")
+  restaurantDelivery RestaurantDelivery?
+  restaurantTableId String? @db.Uuid
+  restaurantTable   RestaurantTable? @relation(fields: [restaurantTableId], references: [id], onDelete: Restrict)
   orderStage      PosOrderStage?
   orderCategory   BusinessType?
   orderChannel    String?
@@ -1311,7 +1335,150 @@ model Sale {
   @@index([organizationId, branchId, status, completedAt])
   @@index([organizationId, createdBy, status, completedAt])
   @@index([organizationId, branchId, status, orderStage, createdAt], map: "sales_order_queue_idx")
+  @@index([splitFromSaleId, status])
   @@map("sales")
+}
+
+model RestaurantMenuOutlet {
+  productId String @db.Uuid
+  branchId  String @db.Uuid
+  product   Product @relation(fields: [productId], references: [id], onDelete: Cascade)
+  branch    Branch @relation(fields: [branchId], references: [id], onDelete: Cascade)
+
+  @@id([productId, branchId])
+  @@index([branchId])
+  @@map("restaurant_menu_outlets")
+}
+
+model RestaurantRecipeIngredient {
+  menuProductId  String  @db.Uuid
+  ingredientId   String  @db.Uuid
+  quantity       Decimal @db.Decimal(18, 4)
+  menuProduct    Product @relation("RestaurantRecipeMenu", fields: [menuProductId], references: [id], onDelete: Cascade)
+  ingredient     Product @relation("RestaurantRecipeStock", fields: [ingredientId], references: [id], onDelete: Cascade)
+
+  @@id([menuProductId, ingredientId])
+  @@index([ingredientId])
+  @@map("restaurant_recipe_ingredients")
+}
+
+model RestaurantKitchenRoute {
+  branchId   String @db.Uuid
+  categoryId String @db.Uuid
+  station    String
+  branch     Branch @relation(fields: [branchId], references: [id], onDelete: Cascade)
+  category   Category @relation(fields: [categoryId], references: [id], onDelete: Cascade)
+
+  @@id([branchId, categoryId])
+  @@map("restaurant_kitchen_routes")
+}
+
+model RestaurantDelivery {
+  saleId       String @id @db.Uuid
+  sale         Sale @relation(fields: [saleId], references: [id], onDelete: Cascade)
+  address      String
+  driverId     String @db.Uuid
+  dispatchedAt DateTime?
+  deliveredAt  DateTime?
+  updatedAt    DateTime @updatedAt
+
+  @@map("restaurant_deliveries")
+}
+
+model RestaurantTable {
+  id             String @id @default(uuid()) @db.Uuid
+  organizationId String @db.Uuid
+  branchId       String @db.Uuid
+  branch         Branch @relation(fields: [branchId], references: [id], onDelete: Cascade)
+  name           String
+  area           String
+  seats          Int
+  column         Int
+  row            Int
+  status         String @default("VACANT")
+  waiterId       String? @db.Uuid
+  updatedAt      DateTime @updatedAt
+  sales          Sale[]
+  bookings       RestaurantBooking[]
+
+  @@unique([branchId, area, name])
+  @@unique([branchId, area, column, row])
+  @@index([organizationId, branchId])
+  @@map("restaurant_tables")
+}
+
+model RestaurantBooking {
+  id             String @id @default(uuid()) @db.Uuid
+  organizationId String @db.Uuid
+  branchId       String @db.Uuid
+  branch         Branch @relation(fields: [branchId], references: [id], onDelete: Cascade)
+  tableId        String? @db.Uuid
+  table          RestaurantTable? @relation(fields: [tableId], references: [id], onDelete: Restrict)
+  guest          String
+  partySize      Int
+  startsAt       DateTime
+  endsAt         DateTime
+  status         String
+  createdAt      DateTime @default(now())
+  confirmation   RestaurantReservationMail?
+  smsConfirmation RestaurantReservationSms?
+
+  @@index([organizationId, branchId, status, startsAt])
+  @@map("restaurant_bookings")
+}
+
+model RestaurantReservationMail {
+  bookingId     String   @id @db.Uuid
+  booking       RestaurantBooking @relation(fields: [bookingId], references: [id], onDelete: Cascade)
+  recipient     String
+  status        String   @default("PENDING")
+  attempts      Int      @default(0)
+  nextAttemptAt DateTime @default(now())
+  sentAt        DateTime?
+
+  @@index([status, nextAttemptAt])
+  @@map("restaurant_reservation_mail")
+}
+
+model RestaurantBanquet {
+  id             String   @id @default(uuid()) @db.Uuid
+  organizationId String   @db.Uuid
+  branchId       String   @db.Uuid
+  branch         Branch   @relation(fields: [branchId], references: [id], onDelete: Cascade)
+  title          String
+  organizer      String
+  room           String
+  roomKey        String
+  guests         Int
+  startsAt       DateTime
+  endsAt         DateTime
+  seating        String
+  packageName    String
+  catering       String?
+  rateUnit       String
+  units          Int
+  rateMinor      Int
+  totalMinor     Int
+  status         String   @default("QUOTED")
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  @@index([branchId, roomKey, status, startsAt])
+  @@map("restaurant_banquets")
+}
+
+model RestaurantReservationSms {
+  bookingId     String @id @db.Uuid
+  booking       RestaurantBooking @relation(fields: [bookingId], references: [id], onDelete: Cascade)
+  phone         String
+  status        String @default("PENDING")
+  attempts      Int @default(0)
+  nextAttemptAt DateTime @default(now())
+  providerId    String?
+  submittedAt   DateTime?
+
+  @@index([status, nextAttemptAt])
+  @@map("restaurant_reservation_sms")
 }
 
 model SaleLoyaltyAward {
@@ -1320,6 +1487,7 @@ model SaleLoyaltyAward {
   memberPhone    String
   memberName     String
   points         Int
+  expiresAt      DateTime?
   createdAt      DateTime @default(now())
   sale           Sale     @relation(fields: [saleId], references: [id], onDelete: Cascade)
 
@@ -1383,6 +1551,8 @@ model OfflineTransaction {
 }
 
 model SaleItem {
+  kitchenStation        String?
+  kitchenIngredients    Json?
   id                    String   @id @default(uuid()) @db.Uuid
   organizationId        String   @db.Uuid
   saleId                String   @db.Uuid
@@ -2056,6 +2226,8 @@ model ServiceProfile {
 }
 
 model StaffProfile {
+  payrollEntries RestaurantPayrollEntry[]
+  attendanceEntries RestaurantAttendance[]
   id             String   @id @default(uuid()) @db.Uuid
   organizationId String   @db.Uuid
   userId         String?  @db.Uuid
@@ -2087,6 +2259,44 @@ model StaffProfile {
   @@unique([organizationId, employeeNumber])
   @@index([organizationId, isActive, displayName])
   @@map("staff_profiles")
+}
+
+model RestaurantPayrollEntry {
+  id              String   @id @default(uuid()) @db.Uuid
+  branchId        String   @db.Uuid
+  staffId         String   @db.Uuid
+  branch          Branch   @relation(fields: [branchId], references: [id], onDelete: Cascade)
+  staff           StaffProfile @relation(fields: [staffId], references: [id], onDelete: Cascade)
+  period          String
+  basicMinor      Int
+  extraMinor      Int
+  taxMinor        Int
+  statutoryMinor  Int
+  advanceMinor    Int
+  netMinor        Int
+  approvedAt      DateTime?
+  updatedAt       DateTime @updatedAt
+
+  @@unique([staffId, period])
+  @@index([branchId, period])
+  @@map("restaurant_payroll_entries")
+}
+
+model RestaurantAttendance {
+  id         String   @id @default(uuid()) @db.Uuid
+  branchId   String   @db.Uuid
+  staffId    String   @db.Uuid
+  branch     Branch   @relation(fields: [branchId], references: [id], onDelete: Cascade)
+  staff      StaffProfile @relation(fields: [staffId], references: [id], onDelete: Cascade)
+  workDate   String
+  startedAt  DateTime
+  endedAt    DateTime
+  breakMinutes Int
+  updatedAt  DateTime @updatedAt
+
+  @@unique([staffId, workDate])
+  @@index([branchId, workDate])
+  @@map("restaurant_attendance")
 }
 
 model StaffService {

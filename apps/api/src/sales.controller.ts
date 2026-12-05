@@ -171,7 +171,10 @@ export class SalesController {
   @RequirePermission("sale.read")
   @Get("pos/orders")
   orders(@Query() query: unknown, @Req() request: RequestContext) {
-    const filter = parseInput(salesListSchema.pick({ branchId: true, page: true, pageSize: true }), query);
+    const filter = parseInput(salesListSchema.pick({ branchId: true, page: true, pageSize: true }).extend({
+      restaurant: z.literal("true").optional(),
+      orderStage: advancePosOrderSchema.shape.from.optional(),
+    }), query);
     return this.sales.list(request.tenant!, { ...filter, status: "HELD" }, true);
   }
 
@@ -180,6 +183,29 @@ export class SalesController {
   advanceOrder(@Param("saleId") id: string, @Body() body: unknown, @Req() request: RequestContext) {
     const { from } = parseInput(advancePosOrderSchema, body);
     return this.sales.advanceOrder(request.tenant!, request.user!.id, assertUuid(id, "saleId"), from);
+  }
+
+  @RequirePermission("sale.cancel_draft")
+  @Post("pos/orders/:saleId/items/:itemId/void")
+  voidRestaurantItem(@Param("saleId") id: string, @Param("itemId") itemId: string, @Body() body: unknown, @Req() request: RequestContext) {
+    const { reason } = parseInput(z.object({ reason: z.string().trim().min(2).max(500) }), body);
+    return this.sales.voidRestaurantItem(request.tenant!, request.user!.id, assertUuid(id, "saleId"), assertUuid(itemId, "itemId"), reason);
+  }
+
+  @RequirePermission("sale.hold", "sale.create", "payment.record")
+  @Post("pos/orders/:saleId/split")
+  splitRestaurantBill(@Param("saleId") id: string, @Body() body: unknown, @Headers("idempotency-key") key: string | undefined, @Req() request: RequestContext) {
+    const { lines } = parseInput(z.object({ lines: z.array(z.object({
+      itemId: z.string().uuid(), quantity: z.string().regex(/^\d{1,12}(?:\.\d{1,4})?$/),
+    })).min(1).max(100) }), body);
+    return this.sales.splitRestaurantBill(request.tenant!, request.user!.id, assertUuid(id, "saleId"), lines, requiredIdempotencyKey(key));
+  }
+
+  @RequirePermission("sale.hold", "sale.create", "payment.record")
+  @Post("pos/orders/:saleId/merge")
+  mergeRestaurantBill(@Param("saleId") id: string, @Body() body: unknown, @Headers("idempotency-key") key: string | undefined, @Req() request: RequestContext) {
+    const { sourceId } = parseInput(z.object({ sourceId: z.string().uuid() }), body);
+    return this.sales.mergeRestaurantBill(request.tenant!, request.user!.id, assertUuid(id, "saleId"), sourceId, requiredIdempotencyKey(key));
   }
 
   @RequirePermission("sale.read")
@@ -191,7 +217,7 @@ export class SalesController {
   @RequirePermission("sale.read")
   @Get("sales")
   list(@Query() query: unknown, @Req() request: RequestContext) {
-    return this.sales.list(request.tenant!, parseInput(salesListSchema, query));
+    return this.sales.list(request.tenant!, parseInput(salesListSchema.extend({ restaurant: z.literal("true").optional() }), query));
   }
 
   @RequirePermission("receipt.print")
@@ -242,7 +268,11 @@ export class SalesController {
       organization: sale.organization.name,
       title: `Sales receipt ${sale.invoiceNumber ?? ""}`.trim(),
       context: `${sale.branch.name} | ${printDate(sale.completedAt ?? sale.createdAt)}`,
-      closingNote: sale.loyaltyAward ? `Loyalty member: ${sale.loyaltyAward.memberName} | Points earned: ${sale.loyaltyAward.points}` : undefined,
+      closingNote: sale.loyaltyAward ? [
+        `Loyalty member: ${sale.loyaltyAward.memberName}`,
+        `Points earned: ${sale.loyaltyAward.points}`,
+        ...(sale.loyaltyAward.expiresAt ? [`Expires: ${printDate(sale.loyaltyAward.expiresAt)}`] : []),
+      ].join(" | ") : undefined,
       summary, headers: ["Item", "Quantity", "Unit price", "Line total"],
       rows: sale.items.map((item) => [item.variantNameSnapshot ? `${item.productNameSnapshot} / ${item.variantNameSnapshot}` : item.productNameSnapshot, item.quantity.toString(), money(item.unitPriceMinor), money(item.totalMinor)]),
     });
@@ -294,11 +324,17 @@ export class SalesController {
 
   @RequirePermission("sale.cancel_draft")
   @Post("sales/:saleId/cancel")
-  cancel(@Param("saleId") saleId: string, @Req() request: RequestContext) {
+  cancel(@Param("saleId") saleId: string, @Req() request: RequestContext, @Body() body: unknown) {
+    const { reason, deliveryReturned } = parseInput(z.object({
+      reason: z.string().trim().min(2).max(500).optional(),
+      deliveryReturned: z.literal(true).optional(),
+    }).refine((input) => !input.deliveryReturned || !!input.reason, { message: "Enter the reason for the failed delivery." }), body ?? {});
     return this.sales.cancel(
       request.tenant!,
       request.user!.id,
       assertUuid(saleId, "saleId"),
+      reason,
+      deliveryReturned,
     );
   }
 

@@ -9,8 +9,15 @@ import 'register_screen.dart';
 import 'account_link_screens.dart';
 
 class LoginScreen extends ConsumerStatefulWidget {
-  const LoginScreen({this.initialEmail, super.key});
+  const LoginScreen({
+    this.initialEmail,
+    this.registerOrganizationId,
+    this.clearingSession,
+    super.key,
+  });
   final String? initialEmail;
+  final String? registerOrganizationId;
+  final Future<void>? clearingSession;
   @override
   ConsumerState<LoginScreen> createState() => _LoginScreenState();
 }
@@ -44,6 +51,8 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
       activationSent = false;
     });
     try {
+      await widget.clearingSession;
+      if (!mounted) return;
       final body = await ref.read(apiProvider).login(email.text, password.text);
       final user = CurrentUser.fromJson(body['user'] as Map<String, dynamic>);
       if (!mounted) return;
@@ -60,8 +69,18 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
       }
       await Navigator.of(context).pushReplacement(
         MaterialPageRoute(
-          builder: (_) =>
-              HomeScreen(user: user, membership: user.memberships.first),
+          builder: (_) => HomeScreen(
+            user: user,
+            membership:
+                user.memberships
+                    .where(
+                      (member) =>
+                          member.organizationId ==
+                          widget.registerOrganizationId,
+                    )
+                    .firstOrNull ??
+                user.memberships.first,
+          ),
         ),
       );
     } catch (value) {
@@ -130,7 +149,9 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                 ),
                 const SizedBox(height: 28),
                 Text(
-                  tr(context, 'Welcome back', 'Karibu tena'),
+                  widget.registerOrganizationId != null
+                      ? tr(context, 'Register locked', 'Rejista imefungwa')
+                      : tr(context, 'Welcome back', 'Karibu tena'),
                   style: const TextStyle(
                     fontSize: 40,
                     fontWeight: FontWeight.w900,

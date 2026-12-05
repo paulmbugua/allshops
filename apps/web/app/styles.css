@@ -79,6 +79,16 @@ body {
   padding: 2rem;
 }
 
+.register-sign-in {
+  background: radial-gradient(ellipse at 20% 15%, #e8f4ff, #cbdcee 48%, #173b62 160%);
+}
+.register-sign-in form {
+  width: min(100%, 31rem);
+  border-top: .35rem solid #145b99;
+  padding: clamp(1.3rem, 5vw, 2.6rem);
+}
+.register-sign-in input, .register-sign-in button { min-height: 3rem; }
+
 .card {
   width: 100%;
   padding: clamp(1.5rem, 5vw, 2.5rem);

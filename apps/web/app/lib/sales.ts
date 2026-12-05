@@ -48,6 +48,7 @@ export interface SaleItem {
 }
 export interface Sale {
   id: string;
+  splitFromSaleId?: string | null;
   orderStage?: "PLACED" | "IN_PROGRESS" | "READY" | "FULFILLED" | null;
   orderCategory?: string | null;
   orderChannel?: string | null;
@@ -64,7 +65,7 @@ export interface Sale {
   changeMinor: number;
   currency: string;
   customerName: string | null;
-  loyaltyAward?: { memberName: string; points: number } | null;
+  loyaltyAward?: { memberName: string; points: number; expiresAt?: string | null } | null;
   kraPin?: string | null;
   customerPhone: string | null;
   customerId: string | null;

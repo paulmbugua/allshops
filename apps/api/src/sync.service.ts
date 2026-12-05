@@ -19,6 +19,7 @@ import { offlineSalePayloadV1Schema } from "@allshops/contracts";
 import { SalesService } from "./sales.service.js";
 import { EntitlementService } from "./entitlement.service.js";
 import type { TenantContext } from "./security.types.js";
+import { publishedAt } from "./menu-publication.js";
 
 const json = <T>(value: T): Prisma.InputJsonValue =>
   JSON.parse(JSON.stringify(value)) as Prisma.InputJsonValue;
@@ -200,7 +201,7 @@ export class SyncService {
         }),
         prisma.branch.findUniqueOrThrow({ where: { id: branchId } }),
         prisma.product.findMany({
-          where: { organizationId: tenant.organizationId, isActive: true },
+          where: { organizationId: tenant.organizationId, isActive: true, ...publishedAt(branchId) },
           select: {
             id: true,
             name: true,

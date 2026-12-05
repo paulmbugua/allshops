@@ -334,7 +334,14 @@ class _SaleCompleteScreenState extends State<SaleCompleteScreen> {
           ListTile(
             leading: const Icon(Icons.stars_outlined),
             title: Text('${award!['points']} loyalty points'),
-            subtitle: Text(award!['memberName'].toString()),
+            subtitle: Text(
+              [
+                award!['memberName'].toString(),
+                if (DateTime.tryParse(award?['expiresAt']?.toString() ?? '')
+                    case final expiry?)
+                  'Expires ${MaterialLocalizations.of(context).formatMediumDate(expiry.toUtc().add(const Duration(hours: 3)))}',
+              ].join('\n'),
+            ),
           )
         else if (widget.canAward &&
             (sale['totalMinor'] as num? ?? 0) >= 10000 &&

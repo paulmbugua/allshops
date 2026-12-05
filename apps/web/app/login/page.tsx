@@ -10,10 +10,11 @@ import {
 export default function LoginPage() {
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
+  const [idle, setIdle] = useState(false);
   useEffect(() => {
-    const organizationId = new URLSearchParams(window.location.search).get(
-      "organization",
-    );
+    const query = new URLSearchParams(window.location.search);
+    const organizationId = query.get("organization");
+    setIdle(query.get("reason") === "idle");
     if (organizationId) selectOrganization(organizationId);
   }, []);
   async function submit(event: FormEvent<HTMLFormElement>) {
@@ -58,10 +59,11 @@ export default function LoginPage() {
     }
   }
   return (
-    <main className="auth-page">
+    <main className={idle ? "auth-page register-sign-in" : "auth-page"}>
       <form className="card form" onSubmit={submit}>
-        <span className="eyebrow">Merchant access</span>
-        <h1>Welcome back</h1>
+        <span className="eyebrow">{idle ? "AllShops · Staff access" : "Merchant access"}</span>
+        <h1>{idle ? "Register locked" : "Welcome back"}</h1>
+        {idle && <p>Sign in with your staff account to reopen the register.</p>}
         <label>
           Email
           <input name="email" type="email" required autoComplete="email" />

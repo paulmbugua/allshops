@@ -27,6 +27,8 @@ type MovementInput = {
     | "OPENING"
     | "ADJUSTMENT_IN"
     | "ADJUSTMENT_OUT"
+    | "KITCHEN_CONSUMPTION"
+    | "KITCHEN_WASTE"
     | "TRANSFER_IN"
     | "TRANSFER_OUT"
     | "SALE"
@@ -49,6 +51,39 @@ const bucketKey = (productId: string, variantId?: string | null) =>
 
 @Injectable()
 export class InventoryService {
+  postKitchenConsumption(
+    tx: Transaction,
+    tenant: TenantContext,
+    input: { branchId: string; locationId: string; productId: string; quantity: Prisma.Decimal; unitCostMinor: number; userId: string; saleId: string },
+  ) {
+    return this.writeMovement(tx, tenant, {
+      ...input,
+      quantity: input.quantity.neg(),
+      movementType: "KITCHEN_CONSUMPTION",
+      referenceType: "SALE",
+      referenceId: input.saleId,
+      reason: "Ingredients issued to kitchen",
+    });
+  }
+
+  kitchenWaste(
+    tenant: TenantContext,
+    userId: string,
+    input: { branchId: string; locationId: string; productId: string; quantity: string; reason: string },
+    idempotencyKey: string,
+  ) {
+    return this.idempotent(tenant.organizationId, "inventory.kitchen-waste", idempotencyKey, input, async (tx) => {
+      const movement = await this.writeMovement(tx, tenant, {
+        ...input,
+        userId,
+        quantity: new Prisma.Decimal(input.quantity).neg(),
+        movementType: "KITCHEN_WASTE",
+      });
+      await this.audit(tx, tenant.organizationId, userId, "KITCHEN_WASTE_RECORDED", "StockMovement", movement.id, input);
+      return movement;
+    });
+  }
+
   postPurchaseMovement(
     tx: Transaction,
     tenant: TenantContext,

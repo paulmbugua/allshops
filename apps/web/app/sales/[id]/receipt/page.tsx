@@ -168,6 +168,16 @@ export default function ReceiptPage() {
               <b>Loyalty points earned: {sale.loyaltyAward.points}</b>
               <br />
               Loyalty member: {sale.loyaltyAward.memberName}
+              {sale.loyaltyAward.expiresAt && (
+                <>
+                  <br />
+                  Expires{" "}
+                  {new Intl.DateTimeFormat("en-KE", {
+                    timeZone: "Africa/Nairobi",
+                    dateStyle: "medium",
+                  }).format(new Date(sale.loyaltyAward.expiresAt))}
+                </>
+              )}
             </p>
           )}
           <p>Thank you</p>

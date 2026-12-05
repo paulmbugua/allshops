@@ -53,6 +53,7 @@ const routePermissions: Array<[string, string[]]> = [
   ["/staff/new", ["staff.create"]],
   ["/staff", ["staff.read"]],
   ["/sales", ["sale.read"]],
+  ["/restaurant", ["sale.read"]],
   ["/pos/sync", ["sync.read"]],
   ["/pos/orders", ["sale.read"]],
   ["/pos", ["catalogue.read", "sale.create", "payment.record"]],

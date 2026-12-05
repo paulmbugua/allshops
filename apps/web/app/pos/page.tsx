@@ -12,6 +12,7 @@ import Link from "next/link";
 import { AppShell } from "../components/app-shell";
 import { Can } from "../components/permission-context";
 import { PlaceOrderDialog, PosOrderBoard } from "../components/pos-orders";
+import type { RestaurantFloor, RestaurantTable } from "../lib/restaurant";
 import {
   api,
   clearSession,
@@ -68,6 +69,8 @@ export default function PosPage() {
   const [businessType, setBusinessType] = useState("RETAIL");
   const [orderBoardOpen, setOrderBoardOpen] = useState(false);
   const [placeOrderOpen, setPlaceOrderOpen] = useState(false);
+  const [restaurantTables, setRestaurantTables] = useState<RestaurantTable[]>([]);
+  const [initialTable, setInitialTable] = useState<string | null>(null);
   const [orderError, setOrderError] = useState("");
   const [placedOrder, setPlacedOrder] = useState<Sale>();
   const [hasQueuedOrders, setHasQueuedOrders] = useState(false);
@@ -430,7 +433,8 @@ export default function PosPage() {
           membership?.permissions.includes("sale.discount") ?? false,
         );
         setCustomers(customerRows.items);
-        setBranchId(membership?.branchId ?? branchRows[0]?.id ?? "");
+        const requestedBranch = new URLSearchParams(window.location.search).get("branch");
+        setBranchId(membership?.branchId ?? branchRows.find((row) => row.id === requestedBranch)?.id ?? branchRows[0]?.id ?? "");
         const requestedAppointment = new URLSearchParams(
           window.location.search,
         ).get("appointmentId");
@@ -1036,6 +1040,17 @@ export default function PosPage() {
       setOrderError(cause instanceof Error ? cause.message : "The order was not confirmed. Try again with the same details.");
     } finally { setBusy(false); }
   }
+  function openPlaceOrder() {
+    setOrderError("");
+    setRestaurantTables([]);
+    setInitialTable(new URLSearchParams(window.location.search).get("table"));
+    setPlaceOrderOpen(true);
+    if (businessType === "RESTAURANT_CAFE") {
+      void api<RestaurantFloor>(`/organizations/${organizationId}/restaurant/${branchId}/floor`, { cache: "no-store" })
+        .then((result) => setRestaurantTables(result.tables))
+        .catch((cause) => setOrderError(cause instanceof Error ? cause.message : "Could not load the restaurant floor."));
+    }
+  }
   return (
     <AppShell title="Point of Sale">
       <section className="pos-workspace">
@@ -1185,8 +1200,9 @@ export default function PosPage() {
               </Link>
             </nav>
             {(workflow || hasQueuedOrders) && <div className="pos-workflow-strip">
+              {businessType === "RESTAURANT_CAFE" && <Can permissions={["sale.read"]}><Link className="button-link secondary" href={`/restaurant?branch=${branchId}`}>Restaurant floor</Link></Can>}
               <Can permissions={["sale.read"]}><button type="button" className="secondary" disabled={!branchId || busy} onClick={() => setOrderBoardOpen(true)}>{workflow?.board ?? "Open orders"}</button></Can>
-              {workflow && <Can permissions={["sale.hold", "sale.create"]}><button type="button" disabled={!cart.length || busy || !branchId || !!appointmentId || !!mpesaIntent} onClick={() => { setOrderError(""); setPlaceOrderOpen(true); }}>Place order</button></Can>}
+              {workflow && <Can permissions={["sale.hold", "sale.create"]}><button type="button" disabled={!cart.length || busy || !branchId || !!appointmentId || !!mpesaIntent} onClick={openPlaceOrder}>Place order</button></Can>}
             </div>}
             {placedOrder && <div className="pos-order-sent" role="status">
               <strong>{placedOrder.orderReference} sent to the queue</strong>
@@ -1968,7 +1984,7 @@ export default function PosPage() {
           </div>
         </section>
       </section>
-      {placeOrderOpen && workflow && <PlaceOrderDialog workflow={workflow} total={total} currency="KES" busy={busy} error={orderError} onClose={() => setPlaceOrderOpen(false)} onPlace={placeOrder} />}
+      {placeOrderOpen && workflow && <PlaceOrderDialog workflow={workflow} total={total} currency="KES" busy={busy} error={orderError} onClose={() => setPlaceOrderOpen(false)} onPlace={placeOrder} tables={restaurantTables} initialTable={initialTable} />}
       {orderBoardOpen && organizationId && branchId && <PosOrderBoard key={branchId} organizationId={organizationId} branchId={branchId} title={workflow?.board ?? "Open orders"} onClose={() => setOrderBoardOpen(false)} onPaid={setPreviousSale} />}
       {printJob && (
         <iframe

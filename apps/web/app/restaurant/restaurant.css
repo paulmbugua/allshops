@@ -1,0 +1,116 @@
+.restaurant-workspace {
+  display: grid;
+  gap: 1rem;
+}
+.restaurant-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: 1.2rem;
+  border-radius: 1rem;
+  background: #133b63;
+  color: #fff;
+}
+.restaurant-heading h2,
+.restaurant-heading p {
+  margin: 0;
+}
+.restaurant-heading .actions {
+  align-items: flex-end;
+}
+.restaurant-heading label {
+  color: #fff;
+}
+.restaurant-tabs {
+  display: flex;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+  margin-bottom: 0.5rem;
+}
+.restaurant-tabs [aria-pressed="true"] {
+  background: #145b99;
+  color: white;
+}
+.restaurant-floor-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(16rem, 1fr);
+  gap: 1rem;
+  align-items: start;
+}
+.restaurant-floor-scroll {
+  overflow-x: auto;
+}
+.restaurant-floor {
+  display: grid;
+  grid-auto-rows: minmax(5rem, auto);
+  gap: 0.55rem;
+  padding: 0.55rem;
+  background: #edf4fa;
+  border-radius: 0.7rem;
+}
+.restaurant-floor button {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: center;
+  background: #fff;
+  color: #173650;
+  border: 1px solid #b8cddf;
+  text-align: start;
+  overflow-wrap: anywhere;
+}
+.restaurant-floor button[data-status="OCCUPIED"] {
+  background: #145b99;
+  color: white;
+}
+.restaurant-floor button[data-status="RESERVED"] {
+  background: #e8dcff;
+  color: #402775;
+}
+.restaurant-floor button[data-status="UNSETTLED"] {
+  background: #ffe2a7;
+  color: #573800;
+}
+.restaurant-floor button[data-status="UNCLEAN"],
+.restaurant-floor button[data-status="OUT_OF_SERVICE"] {
+  background: #e4e8ed;
+  color: #354455;
+}
+.restaurant-floor button[aria-pressed="true"] {
+  outline: 2px solid #086cb6;
+  outline-offset: -3px;
+}
+.restaurant-record {
+  display: grid;
+  gap: 0.45rem;
+  padding: 0.75rem;
+  border-top: 1px solid #c8d9e9;
+}
+.restaurant-ticket-grid {
+  display: grid;
+  gap: 0.5rem;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr));
+}
+.restaurant-station-action {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem;
+  margin: 0.35rem 0 0.65rem;
+}
+.restaurant-station-action select {
+  max-width: 100%;
+}
+.restaurant-workspace details {
+  margin-top: 1rem;
+}
+.restaurant-workspace summary {
+  cursor: pointer;
+}
+@media (max-width: 760px) {
+  .restaurant-floor-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

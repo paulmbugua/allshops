@@ -6,14 +6,17 @@ import { useEffect, useState } from "react";
 import { AppShell } from "../../../components/app-shell";
 import { api, selectedOrganization } from "../../../lib/api";
 import type { Sale } from "../../../lib/sales";
+import { formatMinorCurrency } from "../../../lib/catalogue";
 
 export default function OrderTicketPage() {
   const { id } = useParams<{ id: string }>();
   const organizationId = selectedOrganization();
   const [sale, setSale] = useState<Sale>();
   const [error, setError] = useState("");
+  const [guestCheck, setGuestCheck] = useState(false);
   useEffect(() => {
     if (!organizationId) return;
+    setGuestCheck(new URLSearchParams(window.location.search).get("view") === "guest-check");
     const abort = new AbortController();
     void api<Sale>(`/organizations/${organizationId}/sales/${id}`, {
       cache: "no-store",
@@ -36,8 +39,9 @@ export default function OrderTicketPage() {
   const workflow = sale?.orderCategory
     ? businessProfiles[sale.orderCategory]?.workflow
     : undefined;
+  const title = guestCheck ? "Guest check" : workflow?.ticket ?? "Order ticket";
   return (
-    <AppShell title={workflow?.ticket ?? "Order ticket"}>
+    <AppShell title={title}>
       {error ? (
         <p role="alert" className="error">
           {error}
@@ -47,7 +51,7 @@ export default function OrderTicketPage() {
       ) : (
         <article className="receipt pos-order-ticket">
           <h2>
-            {workflow?.ticket ?? "Order ticket"} #
+            {title} #
             {sale.id.slice(0, 8).toUpperCase()}
           </h2>
           <p>
@@ -75,14 +79,16 @@ export default function OrderTicketPage() {
                 {item.variantNameSnapshot
                   ? ` · ${item.variantNameSnapshot}`
                   : ""}
+                {guestCheck && <strong>{formatMinorCurrency(item.totalMinor, sale.currency)}</strong>}
                 {item.staffProfile?.displayName
                   ? ` · ${item.staffProfile.displayName}`
                   : ""}
               </li>
             ))}
           </ul>
-          {sale.notes && <p className="pos-order-notes">{sale.notes}</p>}
-          <p>Internal order ticket · Payment receipt issued at checkout</p>
+          {!guestCheck && sale.notes && <p className="pos-order-notes">{sale.notes}</p>}
+          {guestCheck ? <><strong>Total {formatMinorCurrency(sale.totalMinor, sale.currency)}</strong>
+            <p>Guest check · Official receipt issued after settlement</p></> : <p>Internal order ticket · Payment receipt issued at checkout</p>}
           <button
             type="button"
             className="print-hidden"

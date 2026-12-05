@@ -31,6 +31,9 @@ import { Phase4Service } from "./phase4.service.js";
 import { Phase5Controller } from "./phase5.controller.js";
 import { Phase5Service } from "./phase5.service.js";
 import { SalesController } from "./sales.controller.js";
+import { RestaurantController } from "./restaurant.controller.js";
+import { RestaurantMailService } from "./restaurant-mail.service.js";
+import { RestaurantSmsService } from "./restaurant-sms.service.js";
 import { SalesService } from "./sales.service.js";
 import { PaystackController } from "./paystack.controller.js";
 import { PaystackService } from "./paystack.service.js";
@@ -70,6 +73,7 @@ import { EtimsService } from "./etims.service.js";
     CatalogueController,
     InventoryController,
     SalesController,
+    RestaurantController,
     Phase4Controller,
     Phase5Controller,
     ReportsController,
@@ -108,6 +112,8 @@ import { EtimsService } from "./etims.service.js";
     PilotService,
     ProductImagesService,
     MailService,
+    RestaurantMailService,
+    RestaurantSmsService,
     ReconciliationService,
     RegisterShiftsService,
     AlertsService,
