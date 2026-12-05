@@ -660,9 +660,6 @@ export class DisciplineController {
     const label = labels[entry.kind];
     if (!label || fileType !== "notice.pdf")
       throw new NotFoundException("Notice not found.");
-    const blocks = entry.text
-      .split("\n")
-      .flatMap((line) => line.match(/.{1,145}(?:\s|$)|.{1,145}/gu) ?? [" "]);
     return printPdfFile(`${entry.kind.toLowerCase()}-${id.slice(0, 8)}`, {
       title: label,
       organization: organization.name,
@@ -685,7 +682,8 @@ export class DisciplineController {
           : []),
       ],
       headers: ["Notice and next steps"],
-      rows: blocks.map((line) => [line]),
+      rows: [],
+      narrative: entry.text,
       closingNote:
         "Open Employee services in AllShops to respond or upload your signed PDF.",
     });

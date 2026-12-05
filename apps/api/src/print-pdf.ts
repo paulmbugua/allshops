@@ -31,6 +31,7 @@ export type PrintDocument = PrintTable & {
   title: string;
   organization: string;
   context: string;
+  narrative?: string;
 };
 
 export async function renderPrintPdf(
@@ -41,7 +42,12 @@ export async function renderPrintPdf(
   const pdf = new PDFDocument({
     size: "A4",
     layout: first.headers.length > 5 ? "landscape" : "portrait",
-    margin: 36,
+    margins: {
+      top: 36,
+      right: 36,
+      bottom: first.narrative ? 62 : 36,
+      left: 36,
+    },
     bufferPages: true,
     info: { Title: first.title, Author: first.organization },
   });
@@ -123,6 +129,19 @@ export async function renderPrintPdf(
       );
       y += 24;
     };
+    if (document.narrative) {
+      header(false, false);
+      pdf.fillColor("#162B41").font("Helvetica").fontSize(11);
+      pdf.text(document.narrative.replace(/[^\S\n]+/g, " "), margin, y + 10, {
+        width,
+        lineGap: 3,
+      });
+      if (document.closingNote) {
+        pdf.moveDown().font("Helvetica-Bold").fontSize(10);
+        pdf.text(document.closingNote, margin, pdf.y, { width });
+      }
+      return;
+    }
     header(false);
     document.rows.forEach((row, rowIndex) => {
       pdf.font("Helvetica").fontSize(9);
