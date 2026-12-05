@@ -62,7 +62,7 @@ export async function renderPrintPdf(
   const bottom = pdf.page.height - margin - 18;
   const text = (value: PrintCell) =>
     String(value ?? "-")
-      .replace(/[\u0000-\u001f\u007f]/g, " ")
+      .replace(/\p{Cc}/gu, " ")
       .trim()
       .slice(0, 240) || "-";
   function drawDocument(document: PrintDocument) {

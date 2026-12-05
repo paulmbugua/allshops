@@ -740,35 +740,26 @@ export class DisciplineController {
       throw new ConflictException(
         "This notice is already sent or is being sent.",
       );
-    let delivered = false;
-    try {
-      await this.mail.sendPrivateEmployeeNotice(
-        claim.email,
-        claim.organizationId,
-        id,
-        entryId,
+    const delivered = await this.mail
+      .sendPrivateEmployeeNotice(claim.email, claim.organizationId, id, entryId)
+      .then(
+        () => true,
+        () => false,
       );
-      delivered = true;
-    } finally {
-      await prisma.$transaction(async (tx) => {
-        await tx.disciplineEntry.update({
-          where: { id: entryId },
-          data: {
-            emailStatus: delivered ? "SENT" : "FAILED",
-            emailedAt: delivered ? new Date() : null,
-          },
-        });
-        await this.audit(
-          tx,
-          req,
-          id,
-          delivered ? "EMAIL_SENT" : "EMAIL_FAILED",
-        );
+    await prisma.$transaction(async (tx) => {
+      await tx.disciplineEntry.update({
+        where: { id: entryId },
+        data: {
+          emailStatus: delivered ? "SENT" : "FAILED",
+          emailedAt: delivered ? new Date() : null,
+        },
       });
-      if (!delivered)
-        throw new ConflictException(
-          "Email delivery failed. The notice is available in Employee services. You can retry after checking mail delivery.",
-        );
+      await this.audit(tx, req, id, delivered ? "EMAIL_SENT" : "EMAIL_FAILED");
+    });
+    if (!delivered) {
+      throw new ConflictException(
+        "Email delivery failed. The notice is available in Employee services. You can retry after checking mail delivery.",
+      );
     }
     return { emailStatus: "SENT" };
   }
