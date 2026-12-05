@@ -32,6 +32,11 @@ import { Phase5Controller } from "./phase5.controller.js";
 import { Phase5Service } from "./phase5.service.js";
 import { SalesController } from "./sales.controller.js";
 import { RestaurantController } from "./restaurant.controller.js";
+import { PayrollController } from "./payroll.controller.js";
+import { PayrollPayoutService } from "./payroll-payout.service.js";
+import { LearningController } from "./learning.controller.js";
+import { EmployeeRequestsController } from "./employee-requests.controller.js";
+import { DisciplineController } from "./discipline.controller.js";
 import { RestaurantMailService } from "./restaurant-mail.service.js";
 import { RestaurantSmsService } from "./restaurant-sms.service.js";
 import { SalesService } from "./sales.service.js";
@@ -74,6 +79,10 @@ import { EtimsService } from "./etims.service.js";
     InventoryController,
     SalesController,
     RestaurantController,
+    PayrollController,
+    LearningController,
+    EmployeeRequestsController,
+    DisciplineController,
     Phase4Controller,
     Phase5Controller,
     ReportsController,
@@ -114,6 +123,7 @@ import { EtimsService } from "./etims.service.js";
     MailService,
     RestaurantMailService,
     RestaurantSmsService,
+    PayrollPayoutService,
     ReconciliationService,
     RegisterShiftsService,
     AlertsService,

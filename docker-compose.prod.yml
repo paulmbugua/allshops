@@ -74,6 +74,7 @@ services:
       # Optional at boot so non-billing features remain available while a live
       # merchant key is being provisioned. Checkout remains unavailable until set.
       PAYSTACK_SECRET_KEY: ${PAYSTACK_SECRET_KEY:-}
+      PAYROLL_PAYSTACK_ACCOUNTS: ${PAYROLL_PAYSTACK_ACCOUNTS:-}
       MPESA_ORGANIZATION_ID: ${MPESA_ORGANIZATION_ID:-}
       MPESA_MODE: ${MPESA_MODE:-}
       MPESA_PAYBILL: ${MPESA_PAYBILL:-}

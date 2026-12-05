@@ -336,6 +336,9 @@ enum FiscalOutboxStatus {
 }
 
 model Organization {
+  disciplinaryCases DisciplineCase[]
+  employeeRequests EmployeeRequest[]
+  learningCourses LearningCourse[]
   loyaltyEnabled     Boolean @default(true)
   loyaltyStepMinor   Int @default(10000)
   loyaltyPointsPerStep Int @default(1)
@@ -431,6 +434,9 @@ model Organization {
 }
 
 model Branch {
+  disciplinaryCases DisciplineCase[]
+  employeeRequests EmployeeRequest[]
+  leaveCalendar LeaveCalendar?
   payrollEntries RestaurantPayrollEntry[]
   attendanceEntries RestaurantAttendance[]
   restaurantBanquets RestaurantBanquet[]
@@ -482,6 +488,7 @@ model Branch {
 }
 
 model User {
+  learningAssignments LearningAssignment[]
   id              String     @id @default(uuid()) @db.Uuid
   name            String
   email           String?    @unique
@@ -2226,6 +2233,8 @@ model ServiceProfile {
 }
 
 model StaffProfile {
+  leaveAllowances LeaveAllowance[]
+  payrollProfile KenyaPayrollProfile?
   payrollEntries RestaurantPayrollEntry[]
   attendanceEntries RestaurantAttendance[]
   id             String   @id @default(uuid()) @db.Uuid
@@ -2262,6 +2271,8 @@ model StaffProfile {
 }
 
 model RestaurantPayrollEntry {
+  payouts PayrollPayout[]
+  payslipUserId String? @db.Uuid
   id              String   @id @default(uuid()) @db.Uuid
   branchId        String   @db.Uuid
   staffId         String   @db.Uuid
@@ -2275,11 +2286,103 @@ model RestaurantPayrollEntry {
   advanceMinor    Int
   netMinor        Int
   approvedAt      DateTime?
+  employeeName    String?
+  employeeNumber  String?
+  calculation     Json?
+  employeeTaxDetails Json?
+  approvalUserId  String? @db.Uuid
+  paidAt          DateTime?
+  paymentMethod   String?
+  paymentReference String?
+  paymentUserId   String? @db.Uuid
   updatedAt       DateTime @updatedAt
 
   @@unique([staffId, period])
   @@index([branchId, period])
+  @@index([payslipUserId, period])
   @@map("restaurant_payroll_entries")
+}
+
+model KenyaPayrollProfile {
+  payoutPhone String?
+  staffId         String @id @db.Uuid
+  staff           StaffProfile @relation(fields: [staffId], references: [id], onDelete: Cascade)
+  basicMinor      Int @default(0)
+  resident        Boolean @default(true)
+  kraPin          String?
+  nssfNumber      String?
+  shaNumber       String?
+  updatedAt       DateTime @updatedAt
+
+  @@map("kenya_payroll_profiles")
+}
+
+model PayrollPayout {
+  id              String @id @default(uuid()) @db.Uuid
+  entryId         String @db.Uuid
+  entry           RestaurantPayrollEntry @relation(fields: [entryId], references: [id], onDelete: Cascade)
+  reference       String @unique
+  amountMinor     Int
+  recipientCode   String?
+  providerCode    String?
+  status          String
+  mode            String
+  initiatedBy     String @db.Uuid
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  @@index([entryId, createdAt])
+  @@map("payroll_payouts")
+}
+
+model LearningCourse {
+  id             String @id @default(uuid()) @db.Uuid
+  organizationId String @db.Uuid
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  title          String
+  description    String
+  materials      Json
+  questions      Json
+  passPercent    Int
+  publishedAt    DateTime?
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+  assignments    LearningAssignment[]
+
+  @@index([organizationId, createdAt])
+  @@map("learning_courses")
+}
+
+model LearningAssignment {
+  id          String @id @default(uuid()) @db.Uuid
+  courseId    String @db.Uuid
+  course      LearningCourse @relation(fields: [courseId], references: [id], onDelete: Cascade)
+  userId      String @db.Uuid
+  user        User @relation(fields: [userId], references: [id], onDelete: Restrict)
+  dueAt       DateTime?
+  createdAt   DateTime @default(now())
+  readLessons Int[] @default([])
+  completedAt DateTime?
+  attempts    LearningAttempt[]
+
+  @@unique([courseId, userId])
+  @@index([userId, createdAt])
+  @@map("learning_assignments")
+}
+
+model LearningAttempt {
+  id           String @id @default(uuid()) @db.Uuid
+  assignmentId String @db.Uuid
+  assignment   LearningAssignment @relation(fields: [assignmentId], references: [id], onDelete: Cascade)
+  attemptKey   String @db.Uuid
+  answers      Int[]
+  score        Int
+  passed       Boolean
+  createdAt    DateTime @default(now())
+
+  @@unique([assignmentId, attemptKey])
+  @@index([assignmentId, createdAt])
+  @@map("learning_attempts")
 }
 
 model RestaurantAttendance {
@@ -2359,6 +2462,7 @@ model StaffAvailability {
 }
 
 model StaffTimeOff {
+  employeeRequest EmployeeRequest?
   id             String   @id @default(uuid()) @db.Uuid
   organizationId String   @db.Uuid
   staffProfileId String   @db.Uuid
@@ -2374,6 +2478,121 @@ model StaffTimeOff {
 
   @@index([organizationId, staffProfileId, startAt, endAt])
   @@map("staff_time_off")
+}
+
+model LeaveCalendar {
+  branchId    String @id @db.Uuid
+  branch      Branch @relation(fields: [branchId], references: [id], onDelete: Cascade)
+  weekdays    Int[]
+  holidays    String[]
+  updatedAt   DateTime @updatedAt
+
+  @@map("leave_calendars")
+}
+
+model DisciplineCase {
+  id              String   @id @default(uuid()) @db.Uuid
+  organizationId  String   @db.Uuid
+  branchId        String   @db.Uuid
+  employeeId      String   @db.Uuid
+  employeeName    String
+  employeeNumber  String
+  issuerId        String   @db.Uuid
+  custodianId     String?  @db.Uuid
+  kind            String
+  title           String
+  status          String   @default("OPEN")
+  responseBy      DateTime
+  version         Int      @default(1)
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  branch Branch @relation(fields: [branchId], references: [id], onDelete: Cascade)
+  entries DisciplineEntry[]
+
+  @@index([organizationId, employeeId, createdAt])
+  @@index([organizationId, branchId, status, createdAt])
+  @@map("discipline_cases")
+}
+
+model DisciplineEntry {
+  id          String   @id @default(uuid()) @db.Uuid
+  caseId      String   @db.Uuid
+  authorId    String   @db.Uuid
+  kind        String
+  text        String
+  shared      Boolean  @default(true)
+  fileName    String?
+  file        Bytes?
+  emailStatus String?
+  emailedAt   DateTime?
+  createdAt   DateTime @default(now())
+
+  disciplineCase DisciplineCase @relation(fields: [caseId], references: [id], onDelete: Cascade)
+
+  @@index([caseId, createdAt])
+  @@map("discipline_entries")
+}
+
+model LeaveAllowance {
+  id             String @id @default(uuid()) @db.Uuid
+  staffProfileId String @db.Uuid
+  staff          StaffProfile @relation(fields: [staffProfileId], references: [id], onDelete: Cascade)
+  startsOn       String
+  endsOn         String
+  annualUnits    Int
+  sickFullUnits  Int
+  sickHalfUnits  Int
+  updatedAt      DateTime @updatedAt
+  requests       EmployeeRequest[]
+
+  @@unique([staffProfileId, startsOn])
+  @@map("leave_allowances")
+}
+
+model EmployeeRequest {
+  id              String @id @default(uuid()) @db.Uuid
+  organizationId  String @db.Uuid
+  organization    Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  branchId        String @db.Uuid
+  branch          Branch @relation(fields: [branchId], references: [id], onDelete: Cascade)
+  requesterId     String @db.Uuid
+  staffProfileId  String? @db.Uuid
+  allowanceId     String? @db.Uuid
+  allowance       LeaveAllowance? @relation(fields: [allowanceId], references: [id], onDelete: SetNull)
+  timeOffId       String? @unique @db.Uuid
+  timeOff         StaffTimeOff? @relation(fields: [timeOffId], references: [id], onDelete: SetNull)
+  kind            String
+  subject         String
+  details         String?
+  startsOn        String?
+  endsOn          String?
+  annualUnits     Int @default(0)
+  sickFullUnits   Int @default(0)
+  sickHalfUnits   Int @default(0)
+  status          String @default("SUBMITTED")
+  updatedAt       DateTime @updatedAt
+  createdAt       DateTime @default(now())
+  messages        EmployeeRequestMessage[]
+
+  @@index([organizationId, requesterId, createdAt])
+  @@index([organizationId, branchId, status, createdAt])
+  @@index([staffProfileId, startsOn, endsOn])
+  @@map("employee_requests")
+}
+
+model EmployeeRequestMessage {
+  id           String @id @default(uuid()) @db.Uuid
+  requestId    String @db.Uuid
+  request      EmployeeRequest @relation(fields: [requestId], references: [id], onDelete: Cascade)
+  authorId     String @db.Uuid
+  authorRole   String
+  text         String
+  createdAt    DateTime @default(now())
+
+  @@index([requestId, createdAt])
+  @@map("employee_request_messages")
 }
 
 model Appointment {

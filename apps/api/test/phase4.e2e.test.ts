@@ -832,6 +832,334 @@ try {
     beforeCounts,
   );
 
+  const retailStaff = await prisma.staffProfile.create({
+    data: { organizationId: org.id, displayName: "Retail payroll test", createdBy: ownerUser.id,
+      branches: { create: { organizationId: org.id, branchId: org.branchId } } },
+  });
+  const universalPay = `/api/v1/organizations/${org.id}/payroll/${org.branchId}`;
+  const profileSave = await request(server).patch(`${universalPay}/profiles/${retailStaff.id}`).set(bearer(owner)).send({
+    basicMinor: 5_000_000, resident: true, kraPin: "A123456789Z", shaNumber: "SHA-123", nssfNumber: "NSSF-123",
+  });
+  assert.equal(profileSave.status, 200, JSON.stringify(profileSave.body));
+  const payrollPeriod = "2026-12";
+  const preview = (period: string, input: object, token = owner) => request(server).post(`${universalPay}/preview`).set(bearer(token)).send({ period, input });
+  const checked = await preview(payrollPeriod, { basicMinor: 5_000_000 });
+  assert.equal(checked.status, 201, JSON.stringify(checked.body));
+  assert.equal(checked.body.nssfMinor, 300_000);
+  assert.equal(checked.body.shifMinor, 137_500);
+  assert.equal(checked.body.housingMinor, 75_000);
+  assert.equal(checked.body.taxableMinor, 4_487_500);
+  assert.equal(checked.body.payeMinor, 584_585);
+  assert.equal(checked.body.netMinor, 3_902_915);
+  assert.equal((await preview("2026-01", { basicMinor: 20_000_000 })).body.nssfMinor, 432_000);
+  assert.equal((await preview("2026-02", { basicMinor: 20_000_000 })).body.nssfMinor, 648_000);
+  assert.equal((await preview(payrollPeriod, { basicMinor: 100_000 })).body.shifMinor, 30_000);
+  assert.equal((await preview("2027-02", { basicMinor: 5_000_000 })).status, 400);
+  assert.equal((await preview(payrollPeriod, { basicMinor: 5_000_000 }, cashier)).status, 403);
+  const saveRetail = () => request(server).patch(`${universalPay}/staff/${retailStaff.id}`).set(bearer(owner)).send({
+    period: payrollPeriod, input: { basicMinor: 5_000_000 }, expectedUpdatedAt: null,
+  });
+  const retailDraft = await saveRetail();
+  assert.equal(retailDraft.status, 200, JSON.stringify(retailDraft.body));
+  assert.equal(retailDraft.body.netMinor, checked.body.netMinor);
+  assert.equal((await saveRetail()).status, 409);
+  const retailEntry = `${universalPay}/entries/${retailDraft.body.id}`;
+  assert.equal((await request(server).get(`${retailEntry}/payslip.pdf`).set(bearer(owner))).status, 404);
+  assert.equal((await request(server).post(`${retailEntry}/approve`).set(bearer(owner)).send({ expectedUpdatedAt: retailDraft.body.updatedAt })).status, 201);
+  const payslip = await request(server).get(`${retailEntry}/payslip.pdf`).set(bearer(owner));
+  assert.equal(payslip.status, 200, JSON.stringify(payslip.body));
+  assert.match(payslip.headers["content-type"] ?? "", /^application\/pdf/);
+  assert.equal((await request(server).get(`${retailEntry}/payslip.pdf`).set(bearer(cashier))).status, 403);
+  const currentRetail = () => prisma.restaurantPayrollEntry.findUniqueOrThrow({ where: { id: retailDraft.body.id } });
+  const reopenRetail = (expectedUpdatedAt: Date) => request(server).post(`${retailEntry}/reopen`).set(bearer(owner)).send({
+    reason: "Employee earnings corrected", expectedUpdatedAt: expectedUpdatedAt.toISOString(),
+  });
+  assert.equal((await reopenRetail((await currentRetail()).updatedAt)).status, 201);
+  assert.equal((await request(server).get(`${retailEntry}/payslip.pdf`).set(bearer(owner))).status, 404);
+  assert.equal((await request(server).post(`${retailEntry}/approve`).set(bearer(owner)).send({
+    expectedUpdatedAt: (await currentRetail()).updatedAt.toISOString(),
+  })).status, 201);
+  const approvedRetail = await currentRetail();
+  const payRetail = (reference: string) => request(server).post(`${retailEntry}/payment`).set(bearer(owner)).send({
+    paidDate: new Date(Date.now() - 86_400_000).toISOString().slice(0, 10), method: "BANK_TRANSFER", reference, expectedUpdatedAt: approvedRetail.updatedAt.toISOString(),
+  });
+  assert.equal((await payRetail("Test salary payout")).status, 201);
+  assert.equal((await payRetail("Test salary payout")).status, 201);
+  assert.equal((await payRetail("Duplicate payout")).status, 409);
+  assert.equal((await reopenRetail((await currentRetail()).updatedAt)).status, 409);
+  const payrollRegister = await request(server).get(`${universalPay}/register.csv`).query({ period: payrollPeriod }).set(bearer(owner));
+  assert.equal(payrollRegister.status, 200);
+  assert.match(payrollRegister.text, /A123456789Z/);
+  assert.match(payrollRegister.text, /39029\.15/);
+  assert.equal((await request(server).get(`${universalPay}/p9-worksheet.csv`).query({ year: "2026", staffId: retailStaff.id }).set(bearer(owner))).status, 200);
+
+  const cashierUser = await prisma.user.findUniqueOrThrow({ where: { email: `phase4-cashier-${suffix}@example.com` } });
+  const linkAccount = await request(server).patch(`${universalPay}/profiles/${retailStaff.id}/account`)
+    .set(bearer(owner)).send({ userId: cashierUser.id });
+  assert.equal(linkAccount.status, 200, JSON.stringify(linkAccount.body));
+  const employeeRequests = `/api/v1/organizations/${org.id}/employee-requests`;
+  const branchSettings = `${employeeRequests}/settings/${org.branchId}`;
+  const nowDay = new Date(Date.now() + 3 * 3_600_000).toISOString().slice(0, 10);
+  const nextMonday = new Date(`${nowDay}T00:00:00Z`);
+  nextMonday.setUTCDate(nextMonday.getUTCDate() + ((8 - nextMonday.getUTCDay()) % 7 || 7));
+  const leaveDate = (offset: number) => new Date(nextMonday.getTime() + offset * 86_400_000).toISOString().slice(0, 10);
+  const configCalendar = (token: string) => request(server).patch(`${branchSettings}/calendar`).set(bearer(token))
+    .send({ weekdays: [1, 2, 3, 4, 5], holidays: [leaveDate(1)] });
+  assert.equal((await configCalendar(cashier)).status, 403);
+  assert.equal((await configCalendar(owner)).status, 200);
+  const allowances = `${branchSettings}/allowances/${retailStaff.id}`;
+  const cycle = { startsOn: nowDay, endsOn: leaveDate(50), annualUnits: 84, sickFullUnits: 4, sickHalfUnits: 28, expectedUpdatedAt: null };
+  assert.equal((await request(server).patch(allowances).set(bearer(owner)).send(cycle)).status, 200);
+  assert.equal((await request(server).patch(allowances).set(bearer(owner)).send({ ...cycle, startsOn: leaveDate(7) })).status, 409);
+  const leaveRequest = (kind: string, from: number, until: number) => request(server).post(`${employeeRequests}/my`).set(bearer(cashier))
+    .send({ branchId: org.branchId, kind, subject: "Staff leave test", startsOn: leaveDate(from), endsOn: leaveDate(until) });
+  const annual = await leaveRequest("ANNUAL", 0, 2);
+  assert.equal(annual.status, 201, JSON.stringify(annual.body));
+  assert.equal((await leaveRequest("SICK", 1, 3)).status, 409);
+  const getThread = (id: string) => request(server).get(`${employeeRequests}/inbox/${id}`).set(bearer(owner));
+  const decide = async (id: string, decision: string, evidenceReviewed = false) => {
+    const thread = await getThread(id);
+    return request(server).post(`${employeeRequests}/inbox/${id}/decide`).set(bearer(owner)).send({
+      expectedUpdatedAt: thread.body.updatedAt, decision, evidenceReviewed, note: "HR reviewed this request",
+    });
+  };
+  assert.equal((await request(server).get(`${employeeRequests}/my/${annual.body.id}`).set(bearer(owner))).status, 404);
+  assert.equal((await request(server).get(`${employeeRequests}/inbox`).set(bearer(cashier))).status, 403);
+  assert.equal((await decide(annual.body.id, "APPROVED")).status, 201);
+  const bookedAnnual = (await getThread(annual.body.id)).body;
+  assert.equal(bookedAnnual.annualUnits, 8);
+  const blockedTime = await prisma.staffTimeOff.findUniqueOrThrow({ where: { id: bookedAnnual.timeOffId } });
+  assert.equal(blockedTime.reason, "Approved leave");
+  assert.equal(blockedTime.endAt.getTime() - blockedTime.startAt.getTime(), 3 * 86_400_000);
+  const myRequests = () => request(server).get(`${employeeRequests}/my`).set(bearer(cashier));
+  assert.equal((await myRequests()).body.balance.annual, 19);
+  const cancelLeave = await request(server).post(`${employeeRequests}/my/${annual.body.id}/respond`).set(bearer(cashier))
+    .send({ action: "REQUEST_CANCELLATION", text: "Leave plans changed" });
+  assert.equal(cancelLeave.status, 201, JSON.stringify(cancelLeave.body));
+  assert.equal((await myRequests()).body.balance.annual, 19);
+  assert.equal((await decide(annual.body.id, "CANCELLED")).status, 201);
+  assert.equal(await prisma.staffTimeOff.count({ where: { id: blockedTime.id } }), 0);
+  assert.equal((await myRequests()).body.balance.annual, 21);
+  const sick = await leaveRequest("SICK", 7, 9);
+  assert.equal(sick.status, 201);
+  assert.equal((await decide(sick.body.id, "APPROVED")).status, 400);
+  const existingTimeOff = await prisma.staffTimeOff.create({ data: {
+    organizationId: org.id,
+    staffProfileId: retailStaff.id,
+    startAt: new Date(`${leaveDate(8)}T08:00:00+03:00`),
+    endAt: new Date(`${leaveDate(8)}T09:00:00+03:00`),
+    reason: "Existing schedule block",
+    createdBy: ownerUser.id,
+  } });
+  assert.equal((await decide(sick.body.id, "APPROVED", true)).status, 409);
+  assert.equal((await myRequests()).body.balance.sickFull, 1);
+  await prisma.staffTimeOff.delete({ where: { id: existingTimeOff.id } });
+  assert.equal((await decide(sick.body.id, "APPROVED", true)).status, 201);
+  const balances = (await myRequests()).body.balance;
+  assert.equal(balances.sickFull, 0);
+  assert.equal(balances.sickHalf, 5);
+  const requestLetter = await request(server).post(`${employeeRequests}/my`).set(bearer(cashier)).send({
+    branchId: org.branchId, kind: "EMPLOYMENT_LETTER", subject: "Employment verification letter",
+  });
+  assert.equal(requestLetter.status, 201);
+  const letterId: string = requestLetter.body.id;
+  assert.equal((await decide(letterId, "NEEDS_INFO")).status, 201);
+  assert.equal((await request(server).post(`${employeeRequests}/my/${letterId}/respond`).set(bearer(cashier))
+    .send({ action: "REPLY", text: "Please address it to the housing office." })).status, 201);
+  assert.equal((await decide(letterId, "FULFILLED")).status, 201);
+  assert.equal((await getThread(letterId)).body.messages.length, 3);
+  const discipline = `/api/v1/organizations/${org.id}/discipline`;
+  const supervisorRole = roles.body.find((role: { code: string }) => role.code === "POS_SUPERVISOR").id;
+  const supervisorEmail = `phase4-supervisor-${suffix}@example.com`;
+  const supervisor = await invite(org.id, owner, supervisorEmail, supervisorRole, org.branchId);
+  const disciplineInput = {
+    branchId: org.branchId, employeeId: cashierUser.id, kind: "PIP", title: "Improve stock count accuracy",
+    text: "Review cycle count discrepancies with the team lead.", responseBy: new Date(Date.now() + 86_400_000).toISOString(),
+    goals: "Complete three counts with no unexplained differences.", support: "Provide refresher training and weekly coaching.",
+    reviewAt: new Date(Date.now() + 7 * 86_400_000).toISOString(),
+  };
+  assert.equal((await request(server).post(`${discipline}/desk`).set(bearer(cashier)).send(disciplineInput)).status, 403);
+  assert.equal((await request(server).post(`${discipline}/desk`).set(bearer(supervisor))
+    .send({ ...disciplineInput, employeeId: ownerUser.id })).status, 403);
+  const disciplinary = await request(server).post(`${discipline}/desk`).set(bearer(supervisor)).send(disciplineInput);
+  assert.equal(disciplinary.status, 201, JSON.stringify(disciplinary.body));
+  const casePath = disciplinary.body.id as string;
+  const myCase = `${discipline}/my/${casePath}`;
+  const deskCase = `${discipline}/desk/${casePath}`;
+  const readCase = (token: string, path = deskCase) => request(server).get(path).set(bearer(token));
+  assert.equal((await readCase(supervisor, myCase)).status, 404);
+  const employeeCase = await readCase(cashier, myCase);
+  assert.equal(employeeCase.status, 200);
+  assert.match(employeeCase.body.entries[0].text, /Measurable goals/);
+  const entryPath = `entries/${employeeCase.body.entries[0].id}`;
+  assert.equal((await readCase(supervisor, `${myCase}/${entryPath}/notice.pdf`)).status, 404);
+  const pdf = await readCase(cashier, `${myCase}/${entryPath}/notice.pdf`);
+  assert.equal(pdf.status, 200);
+  assert.match(pdf.headers["content-type"] ?? "", /application\/pdf/);
+  const noticeMail = app.get(MailService);
+  const sendNotice = noticeMail.sendPrivateEmployeeNotice;
+  let noticeSent = 0;
+  noticeMail.sendPrivateEmployeeNotice = async (recipient, tenantId, id) => {
+    assert.equal(recipient, cashierUser.email);
+    assert.equal(tenantId, org.id);
+    assert.equal(id, casePath);
+    noticeSent++;
+  };
+  try {
+    const emailNotice = () => request(server).post(`${deskCase}/${entryPath}/email`).set(bearer(supervisor));
+    assert.equal((await emailNotice()).status, 201);
+    assert.equal((await emailNotice()).status, 409);
+    assert.equal(noticeSent, 1);
+  } finally { noticeMail.sendPrivateEmployeeNotice = sendNotice; }
+  const acknowledge = () => request(server).post(`${myCase}/respond`).set(bearer(cashier)).send({ action: "ACKNOWLEDGED" });
+  assert.equal((await acknowledge()).status, 201);
+  assert.equal((await acknowledge()).status, 409);
+  assert.equal((await request(server).post(`${myCase}/respond`).set(bearer(cashier)).field("action", "RESPONSE")
+    .attach("file", Buffer.from("plain text"), { filename: "not-pdf.pdf" })).status, 400);
+  const responsePdf = Buffer.from("%PDF-1.4\n%%EOF");
+  const disciplinaryReply = await request(server).post(`${myCase}/respond`).set(bearer(cashier)).field("action", "RESPONSE")
+    .field("text", "I have reviewed the plan.").attach("file", responsePdf, { filename: "response.pdf" });
+  assert.equal(disciplinaryReply.status, 201, JSON.stringify(disciplinaryReply.body));
+  const downloadableReply = await readCase(cashier, `${myCase}/entries/${disciplinaryReply.body.id}/attachment.pdf`);
+  assert.equal(downloadableReply.status, 200);
+  assert.match(downloadableReply.headers["content-disposition"] ?? "", /attachment/);
+  const caseAction = async (token: string, action: string, payload: Record<string, string> = {}) => {
+    const current = await readCase(token);
+    return request(server).post(`${deskCase}/action`).set(bearer(token)).send({
+      action, version: current.body.version, text: "Documented follow-up on the case.", ...payload,
+    });
+  };
+  assert.equal((await caseAction(supervisor, "OUTCOME", { outcome: "PIP_COMPLETE" })).status, 403);
+  assert.equal((await caseAction(supervisor, "REVIEW")).status, 201);
+  assert.equal((await caseAction(supervisor, "ESCALATE", { custodianId: ownerUser.id })).status, 201);
+  assert.equal((await readCase(supervisor)).status, 404);
+  assert.equal((await caseAction(owner, "PRIVATE_NOTE")).status, 201);
+  assert.equal((await caseAction(owner, "OUTCOME", { outcome: "PIP_COMPLETE" })).status, 201);
+  const closedCase = await readCase(cashier, myCase);
+  assert.equal(closedCase.body.status, "CLOSED");
+  assert.ok(closedCase.body.entries.every((entry: { shared: boolean }) => entry.shared));
+  assert.equal((await request(server).post(`${myCase}/respond`).set(bearer(cashier))
+    .send({ action: "APPEAL", text: "Request independent review of evidence." })).status, 201);
+  assert.equal((await caseAction(owner, "OUTCOME", { outcome: "NO_ACTION" })).status, 403);
+  assert.equal((await readCase(cashier, myCase)).body.status, "APPEALED");
+  const mySlips = `/api/v1/organizations/${org.id}/my-payslips`;
+  assert.deepEqual((await request(server).get(mySlips).set(bearer(cashier))).body, []);
+  assert.equal((await request(server).post(`${retailEntry}/share-payslip`).set(bearer(owner))).status, 201);
+  const secondDraft = await request(server).patch(`${universalPay}/staff/${retailStaff.id}`).set(bearer(owner)).send({
+    period: "2026-11", input: { basicMinor: 5_000_000 }, expectedUpdatedAt: null,
+  });
+  assert.equal(secondDraft.status, 200, JSON.stringify(secondDraft.body));
+  const secondEntry = `${universalPay}/entries/${secondDraft.body.id}`;
+  assert.equal((await request(server).post(`${secondEntry}/approve`).set(bearer(owner)).send({ expectedUpdatedAt: secondDraft.body.updatedAt })).status, 201);
+  const owned = (await request(server).get(mySlips).set(bearer(cashier))).body;
+  assert.deepEqual(owned.map((row: { period: string }) => row.period), ["2026-12", "2026-11"]);
+  const pack = (token: string, months = "2026-12,2026-11") => request(server).get(`${mySlips}/print.pdf`).query({ months }).set(bearer(token));
+  const packed = await pack(cashier);
+  assert.equal(packed.status, 200);
+  assert.match(packed.headers["content-type"] ?? "", /application\/pdf/);
+  assert.equal((await pack(owner)).status, 404);
+  assert.equal((await pack(cashier, "2026-10")).status, 404);
+  await prisma.staffProfile.update({ where: { id: retailStaff.id }, data: { userId: ownerUser.id } });
+  assert.equal((await pack(owner)).status, 404);
+  assert.equal((await pack(cashier)).status, 200);
+
+  const trainingPath = `/api/v1/organizations/${org.id}/learning`;
+  const lesson = {
+    title: "Register training", description: "Opening and closing a register", passPercent: 80,
+    materials: [{ title: "Opening shift", text: "Count the opening float before taking a payment." }],
+    questions: [{ prompt: "What comes first?", options: ["Count the float", "Take payment"], correct: 0 }],
+  };
+  const createCourse = (token: string) => request(server).post(`${trainingPath}/admin/courses`).set(bearer(token)).send(lesson);
+  assert.equal((await createCourse(cashier)).status, 403);
+  const course = await createCourse(owner);
+  assert.equal(course.status, 201, JSON.stringify(course.body));
+  const coursePath = `${trainingPath}/admin/courses/${course.body.id}`;
+  const savedCourse = await request(server).get(coursePath).set(bearer(owner));
+  assert.equal((await request(server).patch(coursePath).set(bearer(owner)).send({ ...lesson, publish: true, expectedUpdatedAt: savedCourse.body.updatedAt })).status, 200);
+  assert.equal((await request(server).post(`${coursePath}/assign`).set(bearer(owner)).send({ userIds: [cashierUser.id], dueDate: null })).status, 201);
+  const myTraining = await request(server).get(`${trainingPath}/my`).set(bearer(cashier));
+  assert.equal(myTraining.status, 200);
+  const assignedTraining = `${trainingPath}/my/${myTraining.body[0].id}`;
+  const material = await request(server).get(assignedTraining).set(bearer(cashier));
+  assert.equal(material.status, 200);
+  assert.equal("correct" in material.body.questions[0], false);
+  assert.equal((await request(server).get(assignedTraining).set(bearer(owner))).status, 404);
+  const submitTraining = (answers: number[], attemptKey = key()) => request(server).post(`${assignedTraining}/attempts`).set(bearer(cashier)).send({ answers, attemptKey });
+  assert.equal((await submitTraining([0])).status, 400);
+  assert.equal((await request(server).post(`${assignedTraining}/read`).set(bearer(cashier)).send({ lesson: 0 })).status, 201);
+  assert.equal((await submitTraining([1])).body.passed, false);
+  const retryToken = key();
+  const passed = await submitTraining([0], retryToken);
+  assert.equal(passed.body.score, 100);
+  assert.equal((await submitTraining([0], retryToken)).body.completedAt, passed.body.completedAt);
+  assert.equal((await request(server).get(coursePath).set(bearer(owner))).body.assignments[0].completedAt, passed.body.completedAt);
+
+  const priorGateway = process.env.PAYROLL_PAYSTACK_ACCOUNTS;
+  process.env.PAYROLL_PAYSTACK_ACCOUNTS = JSON.stringify({ [org.id]: "sk_test_localtest" });
+  const originalFetch = globalThis.fetch;
+  let initiatedTransfers = 0;
+  let status = "otp";
+  let payoutDomain = "test";
+  let reference = "";
+  globalThis.fetch = async (input, init) => {
+    const url = String(input);
+    if (!url.startsWith("https://api.paystack.co/transfer")) return originalFetch(input, init);
+    const data = init?.body ? JSON.parse(String(init.body)) : {};
+    const reply = (output: object) => Response.json({ status: true, data: output });
+    if (url.endsWith("/transferrecipient")) {
+      assert.equal(data.account_number, "0712345678");
+      return reply({ recipient_code: "RCP_test1", domain: payoutDomain });
+    }
+    if (url.endsWith("/transfer")) {
+      initiatedTransfers++;
+      reference = data.reference;
+      assert.equal(data.amount, checked.body.netMinor);
+    }
+    if (url.endsWith("/finalize_transfer")) {
+      assert.equal(data.otp, "123456");
+      status = "success";
+    }
+    return reply({ reference, currency: "KES", amount: checked.body.netMinor, domain: payoutDomain, status,
+      transfer_code: "TRF_test1", recipient: { recipient_code: "RCP_test1" } });
+  };
+  try {
+    assert.equal((await request(server).patch(`${universalPay}/profiles/${retailStaff.id}/payout`).set(bearer(owner)).send({ phone: "0712345678" })).status, 200);
+    const payPath = `${secondEntry}/payout`;
+    const currentSecond = () => prisma.restaurantPayrollEntry.findUniqueOrThrow({ where: { id: secondDraft.body.id } });
+    const startPayout = async (digits: string) => request(server).post(payPath).set(bearer(owner)).send({
+      confirmLastFour: digits, expectedUpdatedAt: (await currentSecond()).updatedAt.toISOString(),
+    });
+    assert.equal((await startPayout("1234")).status, 400);
+    const payout = await startPayout("5678");
+    assert.equal(payout.status, 201, JSON.stringify(payout.body));
+    assert.equal(payout.body.status, "OTP");
+    assert.equal((await startPayout("5678")).body.reference, payout.body.reference);
+    assert.equal(initiatedTransfers, 1);
+    const manualDuringTransfer = await request(server).post(`${secondEntry}/payment`).set(bearer(owner)).send({
+      paidDate: new Date(Date.now() - 86_400_000).toISOString().slice(0, 10),
+      method: "MPESA", reference: "Cannot pay twice", expectedUpdatedAt: (await currentSecond()).updatedAt.toISOString(),
+    });
+    assert.equal(manualDuringTransfer.status, 409);
+    const verified = await request(server).post(`${payPath}/${payout.body.id}/verify`).set(bearer(owner)).send({ otp: "123456" });
+    assert.equal(verified.body.status, "TEST_SUCCESS");
+    assert.equal((await currentSecond()).paidAt, null);
+    payoutDomain = "live";
+    status = "success";
+    process.env.PAYROLL_PAYSTACK_ACCOUNTS = JSON.stringify({ [org.id]: "sk_live_localtest" });
+    const live = await startPayout("5678");
+    assert.equal(live.status, 201, JSON.stringify(live.body));
+    assert.equal(live.body.status, "PAID");
+    assert.equal((await currentSecond()).paymentReference, live.body.reference);
+    status = "reversed";
+    const reversed = await request(server).post(`${payPath}/${live.body.id}/verify`).set(bearer(owner)).send({});
+    assert.equal(reversed.body.status, "REVERSED");
+    assert.equal((await currentSecond()).paidAt, null);
+  } finally {
+    globalThis.fetch = originalFetch;
+    if (priorGateway === undefined) delete process.env.PAYROLL_PAYSTACK_ACCOUNTS;
+    else process.env.PAYROLL_PAYSTACK_ACCOUNTS = priorGateway;
+  }
+
   const setup = await request(server).patch(`/api/v1/organizations/${org.id}`).set(bearer(owner)).send({ businessType: "RESTAURANT_CAFE" });
   assert.equal(setup.status, 200);
   const profile = await request(server).get(`/api/v1/organizations/${org.id}/pos/configuration`).set(bearer(cashier));

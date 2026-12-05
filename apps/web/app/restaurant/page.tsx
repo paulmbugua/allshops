@@ -19,7 +19,6 @@ import type { Paged, SaleSummary } from "../lib/sales";
 import { KitchenInventory } from "./kitchen-inventory";
 import { MenuPublications } from "./menu-publications";
 import { BanquetDesk } from "./banquet-desk";
-import { PayrollDesk } from "./payroll-desk";
 import "./restaurant.css";
 
 const labels: Record<string, string> = {
@@ -317,22 +316,12 @@ function Restaurant() {
             Banquets
           </button>
         </Can>
-        <Can permissions={["organization.update", "staff.update"]}>
-          <button
-            className="secondary"
-            type="button"
-            aria-pressed={section === "Payroll"}
-            onClick={() => switchSection("Payroll")}
-          >
+        <Can permissions={["payroll.read"]}>
+          <Link className="button-link secondary" href={branch ? `/payroll?branch=${branch}` : "/payroll"}>
             Payroll
-          </button>
+          </Link>
         </Can>
       </nav>
-      <Can permissions={["organization.update", "staff.update"]}>
-        {section === "Payroll" && floor && (
-          <PayrollDesk key={root} root={root} />
-        )}
-      </Can>
       <Can permissions={["organization.update", "product.update"]}>
         {section === "Head office" && floor && (
           <MenuPublications key={root} root={root} />

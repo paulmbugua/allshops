@@ -18,6 +18,8 @@ import '../pos/pos_screen.dart';
 import '../purchases/purchases_screen.dart';
 import '../reconciliation/reconciliation_screen.dart';
 import '../subscription/subscription_screen.dart';
+import '../staff_portal/staff_portal.dart';
+import '../staff_portal/employee_services_screen.dart';
 import '../support/support_screen.dart';
 import '../users/users_screen.dart';
 
@@ -297,6 +299,17 @@ class DashboardTab extends StatelessWidget {
                   PopupMenuButton<String>(
                     onSelected: (value) {
                       if (value == 'logout') onLogout();
+                      if (['my-payslips', 'my-training', 'employee-services'].contains(value)) {
+                        Navigator.of(context).push(
+                          MaterialPageRoute(
+                            builder: (_) => switch (value) {
+                              'my-payslips' => MyPayslipsScreen(organizationId: membership.organizationId),
+                              'my-training' => MyTrainingScreen(organizationId: membership.organizationId),
+                              _ => EmployeeServicesScreen(organizationId: membership.organizationId),
+                            },
+                          ),
+                        );
+                      }
                       if (value == 'language-en' || value == 'language-sw') {
                         AppLanguageScope.of(
                           context,
@@ -323,6 +336,22 @@ class DashboardTab extends StatelessWidget {
                         ),
                       ),
                       const PopupMenuDivider(),
+                      if (membership.hasPermission(
+                        'organization.read',
+                      )) ...const [
+                        PopupMenuItem(
+                          value: 'my-payslips',
+                          child: Text('My payslips'),
+                        ),
+                        PopupMenuItem(
+                          value: 'my-training',
+                          child: Text('My training'),
+                        ),
+                        PopupMenuItem(
+                          value: 'employee-services',
+                          child: Text('Employee services'),
+                        ),
+                      ],
                       PopupMenuItem(
                         value: AppLanguageScope.of(context).isSwahili
                             ? 'language-en'

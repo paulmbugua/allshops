@@ -83,6 +83,27 @@ export class MailService {
     if (!result.accepted.length) throw new Error("The mail provider did not accept the reservation email.");
   }
 
+  async sendPrivateEmployeeNotice(recipient: string, organizationId: string, caseId: string, entryId: string) {
+    const transporter = this.transporter();
+    if (!transporter) throw new Error("Employee email delivery is unavailable.");
+    const link = new URL("/login", process.env.APP_URL ?? "http://localhost:3000");
+    link.search = new URLSearchParams({ organization: organizationId, employeeNotice: caseId }).toString();
+    const address = process.env.MAIL_FROM_ADDRESS?.trim();
+    try {
+      const result = await transporter.sendMail({
+        from: address ? { address, name: process.env.MAIL_FROM_NAME?.trim() || "AllShops" }
+          : process.env.MAIL_FROM?.trim() || process.env.SMTP_FROM?.trim() || "AllShops <no-reply@allshops.app>",
+        to: recipient,
+        messageId: `<employee-notice-${entryId}@allshopspos.com>`,
+        subject: "You have a private employee notice",
+        text: `Sign in to AllShops to view your notice, download the PDF or respond.\n\n${link.toString()}\n\nYou can also find it in Employee services.`,
+      });
+      if (!result.accepted.length) throw new Error("The mail provider did not accept the notice.");
+    } finally {
+      transporter.close();
+    }
+  }
+
   async sendInvitation(input: InvitationMail) {
     const transporter = this.transporter();
     if (!transporter) return { status: "NOT_CONFIGURED" as const };

@@ -152,6 +152,10 @@ export function AppShell({
             <Link href="/appointments">{t("Appointments")}</Link>
           )}
           {can("staff.read") && <Link href="/staff">{t("Staff")}</Link>}
+          {can("payroll.read") && <Link href="/payroll">Payroll</Link>}
+          {can("organization.read") && <Link href="/my-payslips">My payslips</Link>}
+          {can("organization.read") && <Link href="/employee-services">Employee services</Link>}
+          {can("organization.read") && <Link href="/learning">Learning</Link>}
           {can("commission.read") && (
             <Link href="/commissions">{t("Commissions")}</Link>
           )}

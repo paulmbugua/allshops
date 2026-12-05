@@ -1,0 +1,109 @@
+.payroll-workspace,
+.payroll-record,
+.payroll-register {
+  display: grid;
+  gap: 1rem;
+}
+.payroll-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 1rem;
+}
+.payroll-header h2 {
+  margin: 0;
+}
+.payroll-header p {
+  margin-bottom: 0;
+}
+.payroll-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr);
+  gap: 1rem;
+  align-items: start;
+}
+.payroll-totals {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr));
+  gap: 0.75rem;
+}
+.payroll-totals article {
+  display: grid;
+  gap: 0.4rem;
+  padding: 1rem;
+  border-radius: 0.8rem;
+  background: #e7f2ff;
+  color: #123450;
+}
+.payroll-totals strong {
+  font-variant-numeric: tabular-nums;
+}
+.payroll-register {
+  margin: 1rem 0;
+  gap: 0.4rem;
+}
+.payroll-register button {
+  display: grid;
+  text-align: start;
+  justify-items: start;
+  min-height: 3rem;
+}
+.payroll-register [aria-pressed="true"] {
+  border-color: #196eb0;
+  background: #dceeff;
+  color: #123450;
+}
+.payroll-workspace fieldset {
+  min-inline-size: 0;
+  border: 1px solid #c3d6e6;
+  border-radius: 0.65rem;
+  margin: 0.75rem 0;
+  padding: 1rem;
+}
+.payroll-workspace legend {
+  font-weight: 700;
+}
+.payroll-workspace details {
+  margin-top: 1rem;
+}
+.payroll-workspace summary {
+  cursor: pointer;
+}
+.payroll-workspace .payroll-checkbox {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+.payroll-workspace .payroll-checkbox input {
+  width: auto;
+}
+.payroll-breakdown {
+  display: grid;
+  gap: 0.4rem;
+}
+.payroll-breakdown div {
+  display: flex;
+  justify-content: space-between;
+  gap: 1rem;
+  border-bottom: 1px solid #d4e1ec;
+  padding-bottom: 0.3rem;
+}
+.payroll-breakdown dd {
+  margin: 0;
+  font-weight: 600;
+}
+.payroll-record {
+  margin: 1rem 0;
+}
+.payroll-status {
+  padding: 0.75rem;
+  border-radius: 0.5rem;
+  background: #e4f3e9;
+  color: #164135;
+}
+@media (max-width: 800px) {
+  .payroll-grid {
+    grid-template-columns: 1fr;
+  }
+}

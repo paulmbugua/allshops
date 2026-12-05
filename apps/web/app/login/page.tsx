@@ -35,9 +35,8 @@ export default function LoginPage() {
         window.location.assign("/change-password");
         return;
       }
-      const requested = new URLSearchParams(window.location.search).get(
-        "organization",
-      );
+      const query = new URLSearchParams(window.location.search);
+      const requested = query.get("organization");
       const membership =
         result.user.memberships.find(
           (item) =>
@@ -45,6 +44,11 @@ export default function LoginPage() {
         ) ?? result.user.memberships.find((item) => item.status === "ACTIVE");
       if (membership) {
         selectOrganization(membership.organizationId);
+        const employeeNotice = query.get("employeeNotice");
+        if (membership.organizationId === requested && employeeNotice && /^[\da-f-]{36}$/i.test(employeeNotice)) {
+          window.location.assign(`/discipline?case=${encodeURIComponent(employeeNotice)}`);
+          return;
+        }
         const cashierReady = [
           "catalogue.read",
           "sale.create",

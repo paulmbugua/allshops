@@ -141,6 +141,14 @@ export async function apiPdf(path: string): Promise<Blob> {
   return response.blob();
 }
 
+export async function apiCsv(path: string): Promise<Blob> {
+  const response = await apiResponse(path, { cache: "no-store" });
+  if (!response.headers.get("content-type")?.startsWith("text/csv")) {
+    throw new Error("The payroll export could not be opened.");
+  }
+  return response.blob();
+}
+
 export async function apiText(
   path: string,
   init: RequestInit = {},

@@ -1,0 +1,75 @@
+.employees-workspace,
+.employees-list {
+  display: grid;
+  gap: 1rem;
+}
+.employees-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+}
+.employees-header h2 {
+  margin-top: 0;
+}
+.employees-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.5fr);
+  gap: 1rem;
+  align-items: start;
+}
+.employees-balance {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(10rem, 1fr));
+  gap: 0.75rem;
+}
+.employees-balance div,
+.employee-message {
+  display: grid;
+  gap: 0.3rem;
+  background: #e9f4ff;
+  color: #153a57;
+  border-radius: 0.65rem;
+  padding: 0.9rem;
+}
+.employee-message p {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.employees-list {
+  margin-top: 1rem;
+  gap: 0.45rem;
+}
+.employees-list button {
+  display: grid;
+  justify-items: start;
+  text-align: start;
+  gap: 0.3rem;
+  min-height: 3.4rem;
+}
+.employees-workspace [aria-pressed="true"] {
+  background: #d8ebff;
+  color: #113a5a;
+  border-color: #3478b1;
+}
+.employees-workspace fieldset {
+  border: 1px solid #c6d9e8;
+  border-radius: 0.65rem;
+  padding: 0.9rem;
+  min-inline-size: 0;
+}
+.employees-workspace .employee-checkbox {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+}
+.employees-workspace .employee-checkbox input {
+  width: auto;
+}
+@media (max-width: 780px) {
+  .employees-grid {
+    grid-template-columns: 1fr;
+  }
+}
