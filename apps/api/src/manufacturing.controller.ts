@@ -307,9 +307,14 @@ export class ManufacturingController {
         throw new ConflictException(
           "This specification changed. Reload before saving.",
         );
-      if (prior && prior.stage !== stage)
+      if (
+        prior &&
+        (prior.stage !== stage ||
+          prior.packMl !== (packMl ?? null) ||
+          prior.stampRequired !== stampRequired)
+      )
         throw new ConflictException(
-          "Use a new SKU when changing a material's manufacturing stage.",
+          "Use a new SKU when changing manufacturing stage, pack size or stamp requirement.",
         );
       if (
         !prior &&

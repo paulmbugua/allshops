@@ -551,7 +551,12 @@ function SpecForm({
         stage,
         revision: spec?.revision ?? 0,
         recipe: stage === "INPUT" ? [] : parts,
-        packMl: stage === "FINISHED" ? num(form, "packMl") : undefined,
+        packMl:
+          stage === "FINISHED"
+            ? spec
+              ? (spec.packMl ?? undefined)
+              : num(form, "packMl")
+            : undefined,
         minAbvBps: percent(form, "minAbv"),
         maxAbvBps: percent(form, "maxAbv"),
         permitRef: val(form, "permitRef") || undefined,
@@ -578,6 +583,7 @@ function SpecForm({
             Pack size in millilitres
             <input
               name="packMl"
+              readOnly={!!spec}
               type="number"
               min={1}
               max={50000}
@@ -634,6 +640,7 @@ function SpecForm({
           <input
             type="checkbox"
             checked={stamps}
+            disabled={!!spec}
             onChange={(event) => setStamps(event.target.checked)}
           />
           Require one excise stamp for each released package

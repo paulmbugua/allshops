@@ -415,7 +415,7 @@ export class SalesService {
   quoteCardPayment(
     tenant: TenantContext,
     input: Omit<CheckoutInput, "payments">,
-    options?: FinalizeOptions,
+    options?: FinalizeOptions & { heldSaleId?: string },
   ) {
     this.assertDiscount(tenant, input.discount);
     return prisma.$transaction(async (tx) => {
@@ -438,7 +438,9 @@ export class SalesService {
         input.items,
         options?.priceOverrides,
       );
-      await this.assertOrderStock(tx, tenant.organizationId, location.id, lines, false);
+      await this.assertOrderStock(
+        tx, tenant.organizationId, location.id, lines.filter((line) => line.lotControlled), false, options?.heldSaleId,
+      );
       await this.assertFiscalReadiness(
         tx,
         tenant.organizationId,
@@ -562,7 +564,7 @@ export class SalesService {
       deviceId: held.deviceId,
     };
     return {
-      ...(await this.quoteCardPayment(tenant, checkout)),
+      ...(await this.quoteCardPayment(tenant, checkout, { heldSaleId: held.id })),
       branchId: held.branchId,
     };
   }
