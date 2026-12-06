@@ -735,7 +735,7 @@ try {
   });
   const firstAward = await award("+254 712 345 678");
   assert.equal(firstAward.status, 201);
-  assert.deepEqual(firstAward.body, { memberName: "Test Member", points: 2 });
+  assert.deepEqual(firstAward.body, { memberName: "Test Member", points: 2, expiresAt: null });
   assert.deepEqual((await award("0712345678")).body, firstAward.body);
   assert.equal((await award("0712345679")).status, 409);
   const loyaltyReceipt = await request(server)

@@ -200,16 +200,13 @@ try {
     "Sample Supplier",
   );
   const create = async (productId: string, code: string, planned: string) => {
-    const created = await http
-      .post(`${f}/batches`)
-      .set(login(operator))
-      .send({
-        productId,
-        code,
-        planned,
-        locationId: plant.id,
-        equipmentRef: "TANK-01",
-      });
+    const created = await http.post(`${f}/batches`).set(login(operator)).send({
+      productId,
+      code,
+      planned,
+      locationId: plant.id,
+      equipmentRef: "TANK-01",
+    });
     assert.equal(created.status, 201, JSON.stringify(created.body));
     return created.body.id as string;
   };
@@ -280,15 +277,12 @@ try {
   assert.equal((await checkout(liquid)).status, 409);
   assert.equal((await checkout(packaged)).status, 409);
   assert.equal((await action(finished, "review", quality, owner)).status, 400);
-  const stamps = await http
-    .post(`${f}/stamps`)
-    .set(login(owner))
-    .send({
-      locationId: plant.id,
-      productId: packaged,
-      egmsPack: "PACKET-001",
-      received: 70,
-    });
+  const stamps = await http.post(`${f}/stamps`).set(login(owner)).send({
+    locationId: plant.id,
+    productId: packaged,
+    egmsPack: "PACKET-001",
+    received: 70,
+  });
   assert.equal(stamps.status, 201, JSON.stringify(stamps.body));
   assert.equal(
     (
@@ -355,6 +349,18 @@ try {
   assert.equal(report.status, 200);
   assert.match(report.text, /Litres of pure alcohol/);
   assert.match(report.text, /FILL-001/);
+  const dispatch = await http
+    .get(`${f}/register.csv?month=${reportMonth}&view=dispatch`)
+    .set(login(owner));
+  assert.equal(dispatch.status, 200, dispatch.text);
+  assert.match(dispatch.text, /TRANSFER_OUT/);
+  assert.match(dispatch.text, /TRANSFER_IN/);
+  const custody = await http
+    .get(`${f}/register.csv?month=${reportMonth}&view=stamps`)
+    .set(login(owner));
+  assert.equal(custody.status, 200, custody.text);
+  assert.match(custody.text, /PACKET-001/);
+  assert.match(custody.text, /DAMAGED/);
   const pdf = await http
     .get(`${f}/batches/${finished}/record.pdf`)
     .set(login(owner));
@@ -364,9 +370,11 @@ try {
     "Manufacturing E2E passed: purchase lot, bulk production, stamps, QA, sale, transfer and downstream recall.",
   );
 } finally {
-  if (organizationId)
+  if (organizationId) {
+    await prisma.stockTransfer.deleteMany({ where: { organizationId } });
     await prisma.organization
       .delete({ where: { id: organizationId } })
       .catch(() => undefined);
+  }
   await app.close();
 }
