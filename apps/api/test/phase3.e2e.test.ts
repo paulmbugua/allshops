@@ -829,16 +829,13 @@ try {
       else process.env[key] = value;
     }
   }
-  assert.equal(
-    (
-      await request(server)
-        .get(
-          `/api/v1/organizations/${orgId}/pos/products/barcode?branchId=${branchId}&barcode=UNKNOWN-${suffix}`,
-        )
-        .set(bearer(cashier))
-    ).body,
-    null,
-  );
+  const unknownBarcode = await request(server)
+    .get(
+      `/api/v1/organizations/${orgId}/pos/products/barcode?branchId=${branchId}&barcode=UNKNOWN-${suffix}`,
+    )
+    .set(bearer(cashier));
+  assert.equal(unknownBarcode.status, 200);
+  assert.ok(unknownBarcode.text === "" || unknownBarcode.text === "null");
   const reconciliation = await request(server)
     .get(`/api/v1/organizations/${orgId}/inventory/reconciliation`)
     .set(bearer(owner));
