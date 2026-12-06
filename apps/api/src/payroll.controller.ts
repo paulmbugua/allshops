@@ -39,6 +39,7 @@ import {
 import { kenyanMobile } from "./restaurant-sms.service.js";
 import type { RequestContext } from "./security.types.js";
 import { assertUuid, parseInput } from "./validation.js";
+import { assertOpenAttendanceMonth, workforceSnapshot } from "./hr-workforce.js";
 
 const amount = z.number().int().min(0).max(2_147_483_647);
 const version = z.string().datetime();
@@ -266,12 +267,15 @@ export class PayrollController {
     @Param("branchId") branchId: string,
     @Body() body: unknown,
   ) {
-    this.assertCalculationScope(await this.scope(req, branchId));
-    const { period, input } = parseInput(
-      z.object({ period: payPeriod, input: kenyaPayrollInput }),
+    const scope = await this.scope(req, branchId);
+    this.assertCalculationScope(scope);
+    const { period, input, staffId } = parseInput(
+      z.object({ period: payPeriod, input: kenyaPayrollInput, staffId: z.string().uuid().optional() }),
       body,
     );
-    return calculateKenyaPayroll(period, input);
+    if (!staffId) return calculateKenyaPayroll(period, input);
+    await this.requireOutletStaff(prisma, scope.organizationId, branchId, staffId);
+    return calculateKenyaPayroll(period, input, await workforceSnapshot(prisma, scope.organizationId, staffId, period));
   }
 
   @RequirePermission("payroll.read", "payroll.manage")
@@ -293,7 +297,6 @@ export class PayrollController {
       }),
       body,
     );
-    const calculation = calculateKenyaPayroll(period, input);
     return this.saveDraft(
       req,
       scope,
@@ -303,12 +306,12 @@ export class PayrollController {
         period,
         basicMinor: input.basicMinor,
         extraMinor: input.regularAllowancesMinor + input.irregularPayMinor,
-        taxMinor: calculation.payeMinor,
-        statutoryMinor: calculation.statutoryMinor,
+        taxMinor: 0,
+        statutoryMinor: 0,
         advanceMinor: input.advanceMinor,
-        netMinor: calculation.netMinor,
+        netMinor: 0,
       },
-      calculation,
+      input,
     );
   }
 
@@ -364,7 +367,7 @@ export class PayrollController {
       | "advanceMinor"
       | "netMinor"
     >,
-    calculation?: KenyaPayrollCalculation,
+    calculatedInput?: z.output<typeof kenyaPayrollInput>,
   ) {
     return prisma
       .$transaction(
@@ -387,7 +390,7 @@ export class PayrollController {
             throw new ConflictException(
               "Approved payroll entries cannot be edited.",
             );
-          if (existing?.calculation && !calculation)
+          if (existing?.calculation && !calculatedInput)
             throw new ConflictException(
               "Use the payroll workspace to change a calculated entry.",
             );
@@ -395,8 +398,17 @@ export class PayrollController {
             throw new ConflictException(
               "Payroll has changed. Reload this month before saving.",
             );
+          const workforce = await workforceSnapshot(tx, organizationId, staffId, input.period);
+          if (!calculatedInput && workforce.overtimeMinor > 0) {
+            throw new ConflictException("Use calculated payroll to include approved overtime.");
+          }
+          const calculation = calculatedInput && calculateKenyaPayroll(input.period, calculatedInput, workforce);
           const snapshot = {
             ...input,
+            ...(calculation && {
+              extraMinor: input.extraMinor + workforce.overtimeMinor,
+              taxMinor: calculation.payeMinor, statutoryMinor: calculation.statutoryMinor, netMinor: calculation.netMinor,
+            }),
             employeeName: staff.displayName,
             employeeNumber: staff.employeeNumber,
             payslipUserId: existing?.payslipUserId ?? staff.userId,
@@ -447,13 +459,26 @@ export class PayrollController {
     @Param("entryId") entryId: string,
     @Body() body: unknown,
   ) {
-    await this.scope(req, branchId);
+    const scope = await this.scope(req, branchId);
     assertUuid(entryId, "entryId");
     const { expectedUpdatedAt } = parseInput(
       z.object({ expectedUpdatedAt: z.string().datetime() }),
       body,
     );
     return prisma.$transaction(async (tx) => {
+      const entry = await tx.restaurantPayrollEntry.findFirst({ where: { id: entryId, branchId } });
+      if (!entry) throw new NotFoundException("Payroll entry not found.");
+      const live = await workforceSnapshot(tx, scope.organizationId, entry.staffId, entry.period);
+      const saved = payrollSnapshot(entry.calculation)?.workforce;
+      if (saved ? JSON.stringify(saved) !== JSON.stringify(live) : live.overtimeMinor > 0) {
+        // PostgreSQL JSONB may reorder object keys, so compare normalized snapshots.
+        const ordered = ({ attendedMinutes, fingerprintDays, overtimeIds, overtimeMinutes, overtimeMinor, protectedSickLeave }: typeof live) =>
+          [attendedMinutes, fingerprintDays, overtimeIds, overtimeMinutes, overtimeMinor,
+            protectedSickLeave.map(({ id, startsOn, endsOn }) => [id, startsOn, endsOn])];
+        if (!saved || JSON.stringify(ordered(saved)) !== JSON.stringify(ordered(live))) {
+          throw new ConflictException("Attendance, overtime or sick leave changed. Resave this payroll draft before approval.");
+        }
+      }
       const approved = await tx.restaurantPayrollEntry.updateMany({
         where: {
           id: entryId,
@@ -475,7 +500,7 @@ export class PayrollController {
         entryId,
       );
       return { approved: true };
-    });
+    }, { isolationLevel: "Serializable" }).catch((error: unknown) => this.concurrent(error));
   }
 
   @RequirePermission("payroll.read", "payroll.approve")
@@ -976,6 +1001,7 @@ export class PayrollController {
         ["Regular allowances", printMoney(calc.input.regularAllowancesMinor)],
         ["Irregular pay", printMoney(calc.input.irregularPayMinor)],
       );
+      if (calc.workforce?.overtimeMinor) earnings.push(["Approved overtime", printMoney(calc.workforce.overtimeMinor)]);
       deductions.splice(
         1,
         0,
@@ -1195,26 +1221,39 @@ export class PayrollController {
     return prisma
       .$transaction(
         async (tx) => {
-          await this.requireOutletStaff(tx, organizationId, branchId, staffId);
+          const staff = await this.requireOutletStaff(tx, organizationId, branchId, staffId);
+          await assertOpenAttendanceMonth(tx, staffId, workDate);
           const key = { staffId_workDate: { staffId, workDate } };
           const existing = await tx.restaurantAttendance.findUnique({
             where: key,
           });
+          if (await tx.hrOvertimeShift.findFirst({ where: { organizationId, staffId, status: "APPROVED",
+            OR: [
+              { startsAt: { lt: endedAt }, endsAt: { gt: startedAt } },
+              ...(existing ? [{ startsAt: { lt: existing.endedAt }, endsAt: { gt: existing.startedAt } }] : []),
+            ],
+          }, select: { id: true } })) throw new ConflictException("Resolve approved overtime before editing its attendance evidence.");
           if (existing && existing.branchId !== branchId)
             throw new ConflictException(
               "Attendance for this date exists at another outlet.",
             );
+          if (await tx.restaurantAttendance.findFirst({ where: {
+            staffId, workDate: { not: workDate }, startedAt: { lt: endedAt }, endedAt: { gt: startedAt },
+          }, select: { id: true } })) throw new ConflictException("This attendance overlaps another shift.");
           const entry = await tx.restaurantAttendance.upsert({
             where: key,
             create: {
               branchId,
               staffId,
+              employeeUserId: staff.userId,
               workDate,
               startedAt,
               endedAt,
               breakMinutes: input.breakMinutes,
             },
-            update: { startedAt, endedAt, breakMinutes: input.breakMinutes },
+            update: { startedAt, endedAt, breakMinutes: input.breakMinutes,
+              ...(existing?.source === "FINGERPRINT" && { source: "MANUAL_CORRECTION" }),
+            },
           });
           await this.audit(
             tx,

@@ -1220,15 +1220,17 @@ try {
   assert.equal(draft.status, 200, JSON.stringify(draft.body));
   assert.equal(draft.body.netMinor, 2_750_000);
   assert.equal((await writePay(pay)).status, 409);
+  const saveAttendance = () => request(server).patch(`${restaurant}/attendance/${employee.id}`).set(bearer(owner)).send({
+    startedAt: "2026-11-30T21:30:00.000Z", endedAt: "2026-12-01T05:30:00.000Z", breakMinutes: 30,
+  });
+  const attendance = await saveAttendance();
+  assert.equal(attendance.status, 200, JSON.stringify(attendance.body));
+  assert.equal(attendance.body.workDate, "2026-12-01");
   const approval = await request(server).post(`${payroll}/${draft.body.id}/approve`).set(bearer(owner))
     .send({ expectedUpdatedAt: draft.body.updatedAt });
   assert.equal(approval.status, 201, JSON.stringify(approval.body));
   assert.equal((await writePay({ ...pay, expectedUpdatedAt: draft.body.updatedAt })).status, 409);
-  const attendance = await request(server).patch(`${restaurant}/attendance/${employee.id}`).set(bearer(owner)).send({
-    startedAt: "2026-11-30T21:30:00.000Z", endedAt: "2026-12-01T05:30:00.000Z", breakMinutes: 30,
-  });
-  assert.equal(attendance.status, 200, JSON.stringify(attendance.body));
-  assert.equal(attendance.body.workDate, "2026-12-01");
+  assert.equal((await saveAttendance()).status, 409);
   const menuCategory = await prisma.category.create({
     data: { organizationId: org.id, name: "Test grill menu", normalizedName: "test grill menu" },
   });

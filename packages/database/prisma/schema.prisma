@@ -339,6 +339,10 @@ enum FiscalOutboxStatus {
 }
 
 model Organization {
+  clockDevices HrClockDevice[]
+  overtimeRates HrOvertimeRate[]
+  overtimeShifts HrOvertimeShift[]
+  hrCases HrCase[]
   manufacturingSpecs ManufacturingSpec[]
   manufacturingBatches ManufacturingBatch[]
   manufacturingStamps ManufacturingStampStock[]
@@ -2554,11 +2558,147 @@ model RestaurantAttendance {
   startedAt  DateTime
   endedAt    DateTime
   breakMinutes Int
+  source String @default("MANUAL")
+  deviceShiftKey String? @unique
+  employeeUserId String? @db.Uuid
   updatedAt  DateTime @updatedAt
 
   @@unique([staffId, workDate])
   @@index([branchId, workDate])
+  @@index([employeeUserId, workDate])
   @@map("restaurant_attendance")
+}
+
+model HrClockDevice {
+  id String @id @default(uuid()) @db.Uuid
+  organizationId String @db.Uuid
+  branchId String @db.Uuid
+  name String
+  tokenHash String
+  active Boolean @default(true)
+  lastEventAt DateTime?
+  createdAt DateTime @default(now())
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  enrollments HrClockEnrollment[]
+  punches HrClockPunch[]
+  @@index([organizationId,branchId])
+  @@map("hr_clock_devices")
+}
+
+model HrClockEnrollment {
+  deviceId String @db.Uuid
+  employeeCode String
+  staffId String @db.Uuid
+  employeeUserId String? @db.Uuid
+  createdAt DateTime @default(now())
+  device HrClockDevice @relation(fields: [deviceId], references: [id], onDelete: Cascade)
+  @@id([deviceId,employeeCode])
+  @@unique([deviceId,staffId])
+  @@map("hr_clock_enrollments")
+}
+
+model HrClockPunch {
+  id String @id @default(uuid()) @db.Uuid
+  deviceId String @db.Uuid
+  staffId String @db.Uuid
+  eventRef String
+  shiftRef String
+  direction String
+  punchedAt DateTime
+  breakMinutes Int @default(0)
+  status String @default("PENDING")
+  reviewReason String?
+  createdAt DateTime @default(now())
+  device HrClockDevice @relation(fields: [deviceId], references: [id], onDelete: Cascade)
+  @@unique([deviceId,eventRef])
+  @@unique([deviceId,staffId,shiftRef,direction])
+  @@index([deviceId,status,createdAt])
+  @@map("hr_clock_punches")
+}
+
+model HrOvertimeRate {
+  id String @id @default(uuid()) @db.Uuid
+  organizationId String @db.Uuid
+  branchId String @db.Uuid
+  roleId String @db.Uuid
+  roleName String
+  effectiveOn String
+  hourlyMinor Int
+  ordinaryBps Int
+  restBps Int
+  createdAt DateTime @default(now())
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  @@unique([organizationId,branchId,roleId,effectiveOn])
+  @@map("hr_overtime_rates")
+}
+
+model HrOvertimeShift {
+  id String @id @default(uuid()) @db.Uuid
+  organizationId String @db.Uuid
+  branchId String @db.Uuid
+  staffId String @db.Uuid
+  employeeUserId String? @db.Uuid
+  employeeName String
+  roleName String
+  workDate String
+  startsAt DateTime
+  endsAt DateTime
+  kind String
+  hourlyMinor Int
+  multiplierBps Int
+  reason String
+  status String @default("SCHEDULED")
+  minutes Int?
+  amountMinor Int?
+  reviewNote String?
+  createdBy String @db.Uuid
+  reviewedBy String? @db.Uuid
+  reviewedAt DateTime?
+  updatedAt DateTime @updatedAt
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  @@index([organizationId,branchId,staffId,workDate,status])
+  @@map("hr_overtime_shifts")
+}
+
+model HrCase {
+  id String @id @default(uuid()) @db.Uuid
+  organizationId String @db.Uuid
+  branchId String @db.Uuid
+  staffId String? @db.Uuid
+  employeeUserId String? @db.Uuid
+  employeeName String?
+  employmentStart String?
+  effectiveOn String?
+  employmentRole String?
+  workplace String?
+  category String
+  title String
+  summary String
+  status String @default("OPEN")
+  openedBy String @db.Uuid
+  custodianId String? @db.Uuid
+  closedBy String? @db.Uuid
+  closedAt DateTime?
+  outcome String?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  events HrCaseEvent[]
+  @@index([organizationId,branchId,status,createdAt])
+  @@index([organizationId,employeeUserId,closedAt])
+  @@map("hr_cases")
+}
+
+model HrCaseEvent {
+  id String @id @default(uuid()) @db.Uuid
+  caseId String @db.Uuid
+  actorId String @db.Uuid
+  action String
+  details String
+  createdAt DateTime @default(now())
+  record HrCase @relation(fields: [caseId], references: [id], onDelete: Cascade)
+  @@index([caseId,createdAt])
+  @@map("hr_case_events")
 }
 
 model StaffService {

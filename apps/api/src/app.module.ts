@@ -38,6 +38,8 @@ import { LearningController } from "./learning.controller.js";
 import { EmployeeRequestsController } from "./employee-requests.controller.js";
 import { DisciplineController } from "./discipline.controller.js";
 import { ManufacturingController } from "./manufacturing.controller.js";
+import { TimekeepingController } from "./timekeeping.controller.js";
+import { HrCasesController } from "./hr-cases.controller.js";
 import { RestaurantMailService } from "./restaurant-mail.service.js";
 import { RestaurantSmsService } from "./restaurant-sms.service.js";
 import { SalesService } from "./sales.service.js";
@@ -85,6 +87,8 @@ import { EtimsService } from "./etims.service.js";
     EmployeeRequestsController,
     DisciplineController,
     ManufacturingController,
+    TimekeepingController,
+    HrCasesController,
     Phase4Controller,
     Phase5Controller,
     ReportsController,

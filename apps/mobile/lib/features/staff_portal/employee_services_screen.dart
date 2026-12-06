@@ -5,6 +5,7 @@ import 'package:intl/intl.dart';
 import '../../app.dart';
 import '../../core/api_client.dart';
 import 'discipline_screen.dart';
+import 'hr_documents_screen.dart';
 
 const _leave = {
   'ANNUAL': 'Annual leave',
@@ -103,6 +104,23 @@ class _EmployeeServicesState extends ConsumerState<EmployeeServicesScreen> {
         return ListView(
           padding: const EdgeInsets.all(16),
           children: [
+            Card(
+              child: ListTile(
+                leading: const Icon(Icons.description_outlined),
+                title: const Text('My HR documents'),
+                subtitle: const Text(
+                  'Attendance, overtime and certificates of service',
+                ),
+                onTap: () => Navigator.push<void>(
+                  context,
+                  MaterialPageRoute(
+                    builder: (_) => HrDocumentsScreen(
+                      organizationId: widget.organizationId,
+                    ),
+                  ),
+                ),
+              ),
+            ),
             Card(
               child: ListTile(
                 leading: const Icon(Icons.lock_outline),

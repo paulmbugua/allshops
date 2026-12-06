@@ -1,5 +1,6 @@
 import { BadRequestException } from "@nestjs/common";
 import { z } from "zod";
+import type { WorkforceSnapshot } from "./hr-workforce.js";
 
 const maximumAmount = 2_147_483_647;
 const money = z.number().int().min(0).max(maximumAmount);
@@ -51,6 +52,7 @@ const roundBasisPoints = (numerator: number) =>
 export function calculateKenyaPayroll(
   period: string,
   input: KenyaPayrollInput,
+  workforce?: WorkforceSnapshot,
 ) {
   if (
     period < kenyaPayrollCoverage.firstPeriod ||
@@ -64,7 +66,7 @@ export function calculateKenyaPayroll(
   const lower = yearFour ? 900_000 : 800_000;
   const upper = yearFour ? 10_800_000 : 7_200_000;
   const regularCashMinor = input.basicMinor + input.regularAllowancesMinor;
-  const grossMinor = regularCashMinor + input.irregularPayMinor;
+  const grossMinor = regularCashMinor + input.irregularPayMinor + (workforce?.overtimeMinor ?? 0);
   const taxableGrossMinor = grossMinor + input.taxableBenefitsMinor;
   if (
     taxableGrossMinor > maximumAmount ||
@@ -136,6 +138,7 @@ export function calculateKenyaPayroll(
       "The deductions exceed cash pay. Review the employee’s amounts.",
     );
   return {
+    ...(workforce && { workforce }),
     policy: yearFour ? "KE-NSSF-2026-Y4" : "KE-NSSF-2025-Y3",
     input,
     grossMinor,

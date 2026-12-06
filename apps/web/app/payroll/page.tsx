@@ -32,6 +32,8 @@ const adjustments = [
 ] as const;
 type AmountKey = (typeof earnings)[number][0] | (typeof adjustments)[number][0];
 type Calculation = {
+  workforce?: { attendedMinutes: number; fingerprintDays: number; overtimeMinutes: number; overtimeMinor: number;
+    protectedSickLeave: { id: string }[]; absenceDeductionMinor: number };
   input: Record<AmountKey, number> & {
     resident: boolean;
     pensionableMinor?: number;
@@ -780,7 +782,7 @@ function PayEditor({
           setPreview(
             await api<Calculation>(`${path}/preview`, {
               method: "POST",
-              body: JSON.stringify({ period, input: payload }),
+              body: JSON.stringify({ period, staffId: staff.id, input: payload }),
             }),
           );
       },
@@ -880,6 +882,7 @@ function PayEditor({
 
 function PayBreakdown({ calculation }: { calculation: Calculation }) {
   const fields = [
+    ...(calculation.workforce ? [["Approved overtime", calculation.workforce.overtimeMinor] as const] : []),
     ["Gross cash", calculation.grossMinor],
     ["Taxable pay", calculation.taxableMinor],
     ["PAYE", calculation.payeMinor],
@@ -891,6 +894,7 @@ function PayBreakdown({ calculation }: { calculation: Calculation }) {
     ["Employer cost", calculation.employerCostMinor],
   ] as const;
   return (
+    <>
     <dl className="payroll-breakdown">
       {fields.map(([label, value]) => (
         <div key={label}>
@@ -899,6 +903,11 @@ function PayBreakdown({ calculation }: { calculation: Calculation }) {
         </div>
       ))}
     </dl>
+    {calculation.workforce && <p>
+      {calculation.workforce.attendedMinutes} attendance minutes · {calculation.workforce.fingerprintDays} fingerprint shift records · {calculation.workforce.overtimeMinutes} approved overtime minutes
+      {calculation.workforce.protectedSickLeave.length > 0 && " · Approved sick leave protected from absence deductions"}
+    </p>}
+    </>
   );
 }
 

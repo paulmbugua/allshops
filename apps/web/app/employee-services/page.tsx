@@ -123,6 +123,7 @@ function Workspace() {
           <Link href="/my-payslips">My payslips</Link>
           <Link href="/learning">My training</Link>
           <Link href="/discipline">Disciplinary cases and PIPs</Link>
+          <Link href="/my-hr-documents">My HR documents</Link>
         </div>
       </header>
       {manage && (

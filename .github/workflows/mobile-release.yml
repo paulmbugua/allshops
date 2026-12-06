@@ -18,10 +18,10 @@ jobs:
         working-directory: apps/mobile
     env:
       ALLSHOPS_API_URL: https://api.allshopspos.com/api/v1
-      RELEASE_VERSION: 1.0.13+14
-      RELEASE_VERSION_NAME: 1.0.13
-      RELEASE_VERSION_CODE: "14"
-      SYMBOLS_DIR: build/release-symbols/1.0.13+14
+      RELEASE_VERSION: 1.0.14+15
+      RELEASE_VERSION_NAME: 1.0.14
+      RELEASE_VERSION_CODE: "15"
+      SYMBOLS_DIR: build/release-symbols/1.0.14+15
       ALLSHOPS_ALLOW_UNSIGNED_CI_RELEASE: "true"
 
     steps:
@@ -146,7 +146,7 @@ jobs:
       - name: Upload validated unsigned AAB for offline signing
         uses: actions/upload-artifact@v4
         with:
-          name: AllShops-POS-1.0.13-build-14-validated-unsigned-aab
+          name: AllShops-POS-1.0.14-build-15-validated-unsigned-aab
           path: |
             apps/mobile/build/app/outputs/bundle/release/app-release.aab
             apps/mobile/build/app/outputs/bundle/release/release-manifest.json
@@ -156,8 +156,8 @@ jobs:
       - name: Upload private crash-diagnostic symbols
         uses: actions/upload-artifact@v4
         with:
-          name: AllShops-POS-1.0.13-build-14-symbols
-          path: apps/mobile/build/release-symbols/1.0.13+14
+          name: AllShops-POS-1.0.14-build-15-symbols
+          path: apps/mobile/build/release-symbols/1.0.14+15
           if-no-files-found: error
           retention-days: 90
 
@@ -173,11 +173,11 @@ jobs:
           tar -C build/release-symbols -czf "$transport_dir/symbols.tar.gz" "$RELEASE_VERSION"
           openssl cms -encrypt -binary -aes-256-cbc \
             -in "$bundle" -outform DER \
-            -out "$transport_dir/AllShops-POS-1.0.13-build-14-unsigned.aab.cms" \
+            -out "$transport_dir/AllShops-POS-1.0.14-build-15-unsigned.aab.cms" \
             ../../ops/mobile-release-transport-cert.pem
           openssl cms -encrypt -binary -aes-256-cbc \
             -in "$transport_dir/symbols.tar.gz" -outform DER \
-            -out "$transport_dir/AllShops-POS-1.0.13-build-14-symbols.tar.gz.cms" \
+            -out "$transport_dir/AllShops-POS-1.0.14-build-15-symbols.tar.gz.cms" \
             ../../ops/mobile-release-transport-cert.pem
           cp "$manifest" "$transport_dir/release-manifest.json"
 
@@ -190,8 +190,8 @@ jobs:
           set -euo pipefail
           transport_dir="$RUNNER_TEMP/allshops-encrypted-transport"
           gh release create "$GITHUB_REF_NAME" \
-            "$transport_dir/AllShops-POS-1.0.13-build-14-unsigned.aab.cms" \
-            "$transport_dir/AllShops-POS-1.0.13-build-14-symbols.tar.gz.cms" \
+            "$transport_dir/AllShops-POS-1.0.14-build-15-unsigned.aab.cms" \
+            "$transport_dir/AllShops-POS-1.0.14-build-15-symbols.tar.gz.cms" \
             "$transport_dir/release-manifest.json" \
             --prerelease \
             --title "AllShops $RELEASE_VERSION encrypted CI handoff" \

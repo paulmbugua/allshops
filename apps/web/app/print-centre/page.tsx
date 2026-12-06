@@ -78,6 +78,9 @@ function PrintCentre() {
           print.
         </p>
         <div className="actions">
+          <Can permissions={["organization.read"]}><Link className="button-link secondary" href="/my-hr-documents">My HR documents</Link></Can>
+          <Can permissions={["hr.clock.read"]}><Link className="button-link secondary" href="/workforce">Attendance and overtime registers</Link></Can>
+          <Can permissions={["hr.cases.manage"]}><Link className="button-link secondary" href="/hr-cases">Confidential HR case documents</Link></Can>
           <Can permissions={["sale.read"]}>
             <Link className="button-link secondary" href="/sales">
               Sales receipts

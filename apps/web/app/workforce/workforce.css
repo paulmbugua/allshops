@@ -1,0 +1,11 @@
+.workforce { display: grid; gap: 1rem; }
+.workforce-header { display: flex; align-items: center; justify-content: space-between; gap: .75rem; flex-wrap: wrap; }
+.workforce-header h2, .workforce-header p { margin: .25rem 0; }
+.workforce fieldset { min-width: 0; }
+.workforce details { padding: .8rem; border: 1px solid #c5d7e7; border-radius: .5rem; }
+.workforce summary { cursor: pointer; font-weight: 700; }
+.workforce-list { list-style: none; padding: 0; }
+.workforce-list li { padding: .8rem 0; border-bottom: 1px solid #d5e2ed; }
+.workforce-list p { white-space: pre-wrap; overflow-wrap: anywhere; }
+.workforce-token { display: grid; gap: .6rem; padding: .8rem; background: #eff7ff; color: #163a5c; border-radius: .5rem; }
+.workforce [aria-pressed="true"] { outline: 2px solid #1760a0; }

@@ -30,6 +30,7 @@ const tests =
         "phase3.e2e.test.js",
         "phase4.e2e.test.js",
         "manufacturing.e2e.test.js",
+        "hr-workforce.e2e.test.js",
         "phase5.e2e.test.js",
         "phase7.e2e.test.js",
         "phase8.e2e.test.js",

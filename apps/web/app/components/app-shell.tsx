@@ -158,6 +158,8 @@ export function AppShell({
           {can("payroll.read") && <Link href="/payroll">Payroll</Link>}
           {can("organization.read") && <Link href="/my-payslips">My payslips</Link>}
           {can("organization.read") && <Link href="/employee-services">Employee services</Link>}
+          {can("hr.clock.read") && <Link href="/workforce">Time and attendance</Link>}
+          {can("hr.cases.manage") && <Link href="/hr-cases">HR cases</Link>}
           {can("organization.read") && <Link href="/learning">Learning</Link>}
           {can("commission.read") && (
             <Link href="/commissions">{t("Commissions")}</Link>
