@@ -460,6 +460,7 @@ export class CatalogueService {
         brand: true,
         unit: true,
         variants: { orderBy: { createdAt: "asc" } },
+        manufacturingSpec: { select: { stage: true } },
         inventoryBalances: {
           where: tenant.branchId ? { branchId: tenant.branchId } : {},
           include: {
@@ -562,6 +563,11 @@ export class CatalogueService {
         : input.minimumStock;
     const nextAllowNegative =
       input.allowNegativeStock ?? current.allowNegativeStock;
+    if (current.manufacturingSpec &&
+      (nextType !== current.type || nextTracking !== current.trackInventory || nextAllowNegative !== current.allowNegativeStock ||
+        (input.unitId !== undefined && input.unitId !== current.unitId))) {
+      throw new ConflictException("A lot-controlled SKU must retain its stock settings and unit.");
+    }
     if (nextType !== "STOCK_ITEM" && nextTracking)
       throw new BadRequestException({
         code: "INVALID_PRODUCT_TRACKING",
@@ -662,6 +668,7 @@ export class CatalogueService {
     input: CreateVariantInput,
   ) {
     const product = await this.product(tenant, productId);
+    if (product.manufacturingSpec) throw new ConflictException("Create each controlled pack size as a separate stock SKU.");
     if (!product.isActive)
       throw new ConflictException({
         code: "PRODUCT_INACTIVE",

@@ -15,6 +15,7 @@ import type {
   TransferListInput,
 } from "@allshops/contracts";
 import type { TenantContext } from "./security.types.js";
+import { allocateManufacturingStock } from "./manufacturing-ledger.js";
 
 type Transaction = Prisma.TransactionClient;
 type MovementInput = {
@@ -29,6 +30,9 @@ type MovementInput = {
     | "ADJUSTMENT_OUT"
     | "KITCHEN_CONSUMPTION"
     | "KITCHEN_WASTE"
+    | "PRODUCTION_ISSUE"
+    | "PRODUCTION_OUTPUT"
+    | "PRODUCTION_WRITE_OFF"
     | "TRANSFER_IN"
     | "TRANSFER_OUT"
     | "SALE"
@@ -40,6 +44,7 @@ type MovementInput = {
   userId: string;
   allowInactiveProduct?: boolean;
   allowNegativeOverride?: boolean;
+  lotId?: string;
 };
 
 const jsonValue = <T>(value: T): Prisma.InputJsonValue =>
@@ -51,6 +56,13 @@ const bucketKey = (productId: string, variantId?: string | null) =>
 
 @Injectable()
 export class InventoryService {
+  postManufacturingMovement(
+    tx: Transaction,
+    tenant: TenantContext,
+    input: MovementInput & { movementType: "PRODUCTION_ISSUE" | "PRODUCTION_OUTPUT" | "PRODUCTION_WRITE_OFF"; lotId: string },
+  ) {
+    return this.writeMovement(tx, tenant, input);
+  }
   postKitchenConsumption(
     tx: Transaction,
     tenant: TenantContext,
@@ -792,6 +804,9 @@ export class InventoryService {
       input.variantId,
       input.allowInactiveProduct ?? false,
     );
+    if (product.manufacturingSpec?.packMl && !input.quantity.isInteger()) {
+      throw new ConflictException("Packaged production SKUs require a whole number of packages.");
+    }
     if (input.movementType === "OPENING") {
       const previous = await tx.stockMovement.findFirst({
         where: {
@@ -840,7 +855,7 @@ export class InventoryService {
         code: "INSUFFICIENT_STOCK",
         message: "This operation would reduce stock below zero.",
       });
-    const movement = await tx.stockMovement.create({
+    let movement = await tx.stockMovement.create({
       data: {
         organizationId: tenant.organizationId,
         branchId: input.branchId,
@@ -849,13 +864,19 @@ export class InventoryService {
         variantId: input.variantId,
         movementType: input.movementType,
         quantity: input.quantity,
-        unitCostMinor: input.unitCostMinor,
+        unitCostMinor: input.unitCostMinor ?? (product.manufacturingSpec ? product.costMinor : undefined),
         referenceType: input.referenceType,
         referenceId: input.referenceId,
         reason: input.reason,
         createdBy: input.userId,
       },
     });
+    if (product.manufacturingSpec) {
+      const lotCost = await allocateManufacturingStock(tx, movement, product.manufacturingSpec.stage, input.lotId);
+      if (lotCost !== undefined && lotCost !== movement.unitCostMinor) {
+        movement = await tx.stockMovement.update({ where: { id: movement.id }, data: { unitCostMinor: lotCost } });
+      }
+    }
     await tx.inventoryBalance.update({
       where: { id: balance.id },
       data: { quantity: next },
@@ -914,6 +935,8 @@ export class InventoryService {
         trackInventory: true,
         allowNegativeStock: true,
         minimumStock: true,
+        costMinor: true,
+        manufacturingSpec: { select: { stage: true, packMl: true } },
       },
     });
     if (!product)

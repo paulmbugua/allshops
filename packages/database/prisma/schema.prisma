@@ -156,6 +156,9 @@ enum StockMovementType {
   ADJUSTMENT_OUT
   KITCHEN_CONSUMPTION
   KITCHEN_WASTE
+  PRODUCTION_ISSUE
+  PRODUCTION_OUTPUT
+  PRODUCTION_WRITE_OFF
   TRANSFER_IN
   TRANSFER_OUT
   SALE
@@ -336,6 +339,10 @@ enum FiscalOutboxStatus {
 }
 
 model Organization {
+  manufacturingSpecs ManufacturingSpec[]
+  manufacturingBatches ManufacturingBatch[]
+  manufacturingStamps ManufacturingStampStock[]
+  manufacturingLots ManufacturingLot[]
   disciplinaryCases DisciplineCase[]
   employeeRequests EmployeeRequest[]
   learningCourses LearningCourse[]
@@ -1063,6 +1070,7 @@ model Unit {
 }
 
 model Product {
+  manufacturingSpec ManufacturingSpec?
   limitToPublishedOutlets Boolean @default(false)
   publishedOutlets RestaurantMenuOutlet[]
   restaurantRecipe RestaurantRecipeIngredient[] @relation("RestaurantRecipeMenu")
@@ -1170,6 +1178,7 @@ model StockLocation {
 }
 
 model StockMovement {
+  manufacturingAllocations ManufacturingAllocation[]
   id             String            @id @default(uuid()) @db.Uuid
   organizationId String            @db.Uuid
   branchId       String            @db.Uuid
@@ -1197,6 +1206,156 @@ model StockMovement {
   @@index([organizationId, branchId, productId, variantId, occurredAt])
   @@index([locationId, productId, variantId])
   @@map("stock_movements")
+}
+
+model ManufacturingSpec {
+  productId      String @id @db.Uuid
+  organizationId String @db.Uuid
+  stage          String
+  packMl         Int?
+  minAbvBps      Int?
+  maxAbvBps      Int?
+  stampRequired  Boolean @default(false)
+  permitRef      String?
+  recipe        Json
+  revision      Int @default(1)
+  updatedAt     DateTime @updatedAt
+
+  product Product @relation(fields: [productId], references: [id], onDelete: Cascade)
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  @@index([organizationId])
+  @@map("manufacturing_specs")
+}
+
+model ManufacturingBatch {
+  id             String @id @default(uuid()) @db.Uuid
+  organizationId String @db.Uuid
+  branchId       String @db.Uuid
+  locationId     String @db.Uuid
+  productId      String @db.Uuid
+  productName    String
+  code           String
+  status         String @default("DRAFT")
+  planned        Decimal @db.Decimal(18,4)
+  actual         Decimal? @db.Decimal(18,4)
+  abvBps         Int?
+  netLitres      Decimal? @db.Decimal(18,4)
+  alcoholLitres  Decimal? @db.Decimal(18,4)
+  materialCostMinor Int?
+  equipmentRef   String?
+  operatorNotes  String?
+  qualityRef     String?
+  disposition    String?
+  stampStockId   String? @db.Uuid
+  stampsApplied  Int?
+  stampsDamaged  Int?
+  activationRef  String?
+  snapshot       Json
+  createdBy      String @db.Uuid
+  processedBy    String? @db.Uuid
+  reviewedBy     String? @db.Uuid
+  startedAt      DateTime?
+  completedAt    DateTime?
+  releasedAt     DateTime?
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  lot ManufacturingLot?
+  events ManufacturingBatchEvent[]
+  @@unique([organizationId, code])
+  @@index([organizationId, branchId, status, createdAt])
+  @@map("manufacturing_batches")
+}
+
+model ManufacturingBatchEvent {
+  id        String @id @default(uuid()) @db.Uuid
+  batchId   String @db.Uuid
+  action    String
+  details   String?
+  authorId  String @db.Uuid
+  createdAt DateTime @default(now())
+  batch ManufacturingBatch @relation(fields: [batchId], references: [id], onDelete: Cascade)
+  @@index([batchId, createdAt])
+  @@map("manufacturing_batch_events")
+}
+
+model ManufacturingLot {
+  id              String @id @default(uuid()) @db.Uuid
+  organizationId  String @db.Uuid
+  productId       String @db.Uuid
+  code            String
+  batchId         String? @unique @db.Uuid
+  sourceReceiptId String? @db.Uuid
+  supplierLot     String?
+  intakeRef       String?
+  expiry          DateTime?
+  unitCostMinor   Int
+  status          String @default("RELEASED")
+  createdAt       DateTime @default(now())
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  batch ManufacturingBatch? @relation(fields: [batchId], references: [id], onDelete: Cascade)
+  stock ManufacturingLotStock[]
+  allocations ManufacturingAllocation[]
+  @@unique([organizationId,code])
+  @@index([organizationId,productId,status])
+  @@map("manufacturing_lots")
+}
+
+model ManufacturingLotStock {
+  lotId      String @db.Uuid
+  locationId String @db.Uuid
+  branchId   String @db.Uuid
+  quantity   Decimal @db.Decimal(18,4)
+  lot ManufacturingLot @relation(fields: [lotId], references: [id], onDelete: Cascade)
+  @@id([lotId,locationId])
+  @@index([locationId,quantity])
+  @@map("manufacturing_lot_stock")
+}
+
+model ManufacturingAllocation {
+  movementId String @db.Uuid
+  lotId      String @db.Uuid
+  quantity   Decimal @db.Decimal(18,4)
+  movement StockMovement @relation(fields: [movementId], references: [id], onDelete: Cascade)
+  lot ManufacturingLot @relation(fields: [lotId], references: [id], onDelete: Cascade)
+  @@id([movementId,lotId])
+  @@index([lotId])
+  @@map("manufacturing_allocations")
+}
+
+model ManufacturingStampStock {
+  id             String @id @default(uuid()) @db.Uuid
+  organizationId String @db.Uuid
+  branchId       String @db.Uuid
+  productId      String @db.Uuid
+  egmsPack       String
+  serialFirst    String?
+  serialLast     String?
+  received       Int
+  applied        Int @default(0)
+  damaged        Int @default(0)
+  returned       Int @default(0)
+  createdAt      DateTime @default(now())
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  events ManufacturingStampEvent[]
+  @@unique([organizationId,egmsPack])
+  @@index([organizationId, branchId, productId])
+  @@map("manufacturing_stamp_stock")
+}
+
+model ManufacturingStampEvent {
+  id          String @id @default(uuid()) @db.Uuid
+  stampStockId String @db.Uuid
+  userId        String @db.Uuid
+  kind          String
+  quantity      Int
+  reference     String
+  createdAt     DateTime @default(now())
+  stampStock ManufacturingStampStock @relation(fields: [stampStockId], references: [id], onDelete: Cascade)
+  @@index([stampStockId, createdAt])
+  @@map("manufacturing_stamp_events")
 }
 
 model InventoryBalance {

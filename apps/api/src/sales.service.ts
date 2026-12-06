@@ -25,6 +25,7 @@ import type {
   SalesListInput,
 } from "@allshops/contracts";
 import { InventoryService } from "./inventory.service.js";
+import { releasedLotQuantities } from "./manufacturing-ledger.js";
 import { EntitlementService } from "./entitlement.service.js";
 import { darajaConfig, darajaStk, darajaToken } from "./daraja.js";
 import type { TenantContext } from "./security.types.js";
@@ -62,6 +63,7 @@ type ResolvedLine = {
   totalMinor: number;
   tracked: boolean;
   allowNegativeStock: boolean;
+  lotControlled: boolean;
   etimsItemCode: string | null;
   etimsItemClassCode: string | null;
   etimsTaxTypeCode: string | null;
@@ -251,7 +253,7 @@ export class SalesService {
     const where: Prisma.ProductWhereInput = {
       organizationId: tenant.organizationId,
       isActive: true,
-      AND: [publishedAt(input.branchId)],
+      AND: [publishedAt(input.branchId), { NOT: { manufacturingSpec: { is: { stage: { in: ["INPUT", "BULK"] } } } } }],
       ...(exactProductId
         ? { id: exactProductId }
         : input.search
@@ -300,6 +302,7 @@ export class SalesService {
           brand: { select: { name: true } },
           variants: { where: { isActive: true }, orderBy: { name: "asc" } },
           inventoryBalances: { where: { locationId: location.id } },
+          manufacturingSpec: { select: { stage: true } },
           staffServices: {
             where: {
               isActive: true,
@@ -321,9 +324,11 @@ export class SalesService {
     ]);
     const mayReadCost = hasPermission(tenant, "product.cost.read");
     const reservations = await this.orderReservations(prisma, tenant.organizationId, location.id, products.filter((product) => product.trackInventory).map((product) => product.id));
+    const manufactured = products.filter((product) => product.manufacturingSpec).map((product) => product.id);
+    const released = await releasedLotQuantities(prisma, tenant.organizationId, location.id, manufactured);
     const items = products.flatMap((product) => {
       const availableQuantity = (variantId: string | null) => product.trackInventory
-        ? (product.inventoryBalances.find((balance) => balance.variantId === variantId)?.quantity ?? new Prisma.Decimal(0))
+        ? ((product.manufacturingSpec ? released.get(product.id) : product.inventoryBalances.find((balance) => balance.variantId === variantId)?.quantity) ?? new Prisma.Decimal(0))
           .minus(reservations.get(inventoryKey(product.id, variantId)) ?? 0).toString()
         : null;
       const rows: Array<Record<string, unknown>> = [
@@ -342,6 +347,7 @@ export class SalesService {
           ...(mayReadCost ? { costMinor: product.costMinor } : {}),
           trackInventory: product.trackInventory,
           allowNegativeStock: product.allowNegativeStock,
+          lotControlled: Boolean(product.manufacturingSpec),
           availableQuantity: availableQuantity(null),
           unitSymbol: product.unit.symbol,
           availableStaff: product.staffServices.map((row) => ({
@@ -415,7 +421,7 @@ export class SalesService {
     return prisma.$transaction(async (tx) => {
       this.assertBranchScope(tenant, input.branchId);
       await requirePublishedProducts(tx, tenant.organizationId, input.branchId, input.items.map((item) => item.productId));
-      await this.activeBranchLocation(
+      const location = await this.activeBranchLocation(
         tx,
         tenant.organizationId,
         input.branchId,
@@ -432,6 +438,7 @@ export class SalesService {
         input.items,
         options?.priceOverrides,
       );
+      await this.assertOrderStock(tx, tenant.organizationId, location.id, lines, false);
       await this.assertFiscalReadiness(
         tx,
         tenant.organizationId,
@@ -1826,6 +1833,9 @@ export class SalesService {
       input.items,
       options?.priceOverrides,
     );
+    if (options?.offline && lines.some((line) => line.lotControlled)) {
+      throw new ConflictException({ code: "LOT_REQUIRES_ONLINE", message: "Lot-controlled products require live checkout." });
+    }
     if (queuedRestaurant) {
       for (const [index, line] of lines.entries()) {
         const snapshot = queuedRestaurant.items[index]!;
@@ -1967,9 +1977,9 @@ export class SalesService {
         });
     if (!queuedRestaurant) await this.replaceItems(tx, tenant.organizationId, sale.id, lines);
     if (options?.failAfterSale) throw new Error("PHASE3_TEST_ROLLBACK");
-    for (const line of lines)
-      if (line.tracked)
-        await this.inventory.postSaleMovement(tx, tenant, {
+    for (const line of lines) {
+      if (line.tracked) {
+        const recorded = await this.inventory.postSaleMovement(tx, tenant, {
           branchId: input.branchId,
           locationId: location.id,
           productId: line.productId,
@@ -1981,6 +1991,11 @@ export class SalesService {
           userId,
           allowNegativeOverride: options?.allowNegativeStockOverride,
         });
+        if (recorded.unitCostMinor !== null && recorded.unitCostMinor !== line.unitCostMinor) {
+          await tx.saleItem.update({ where: { id: line.id }, data: { unitCostMinor: recorded.unitCostMinor } });
+        }
+      }
+    }
     if (payment.rows.length > 0) {
       const manualMpesa = payment.rows.filter((row) => row.method === "OTHER" && row.reference?.startsWith("M-PESA MANUAL:"));
       if (manualMpesa.some((row) => !/^M-PESA MANUAL:[A-Z0-9]{8,16}$/.test(row.reference!))) {
@@ -2121,7 +2136,7 @@ export class SalesService {
         organizationId,
         id: { in: [...new Set(items.map((item) => item.productId))] },
       },
-      include: { variants: true, staffServices: true, etimsMapping: true },
+      include: { variants: true, staffServices: true, etimsMapping: true, manufacturingSpec: { select: { stage: true, packMl: true } } },
     });
     const byId = new Map(products.map((product) => [product.id, product]));
     return items.map((item) => {
@@ -2150,6 +2165,12 @@ export class SalesService {
           message: `${variant.name} is no longer active.`,
         });
       const quantity = new Prisma.Decimal(item.quantity);
+      if (product.manufacturingSpec?.stage === "INPUT" || product.manufacturingSpec?.stage === "BULK") {
+        throw new ConflictException("Raw material and bulk work in progress are unavailable for POS sale.");
+      }
+      if (product.manufacturingSpec?.packMl && !quantity.isInteger()) {
+        throw new BadRequestException("Sell bottled products in whole packages.");
+      }
       const overrideKey = `${product.id}:${item.variantId ?? "BASE"}:${item.staffProfileId ?? "NONE"}`;
       const legacyOverrideKey = `${product.id}:${item.staffProfileId ?? "NONE"}`;
       const staffPrice = item.staffProfileId
@@ -2184,6 +2205,7 @@ export class SalesService {
         totalMinor: grossMinor,
         tracked: product.type === "STOCK_ITEM" && product.trackInventory,
         allowNegativeStock: product.allowNegativeStock,
+        lotControlled: Boolean(product.manufacturingSpec),
         etimsItemCode: product.etimsMapping?.isActive
           ? product.etimsMapping.itemCode
           : null,
@@ -2233,16 +2255,19 @@ export class SalesService {
     if (!tracked.length) return;
     const productIds = [...new Set(tracked.map((line) => line.productId))];
     const reserved = await this.orderReservations(tx, organizationId, locationId, productIds, excludedSaleId);
-    if (!queueOrder && !reserved.size) return;
+    const controlled = [...new Set(tracked.filter((line) => line.lotControlled).map((line) => line.productId))];
+    if (!queueOrder && !reserved.size && !controlled.length) return;
     const balances = await tx.inventoryBalance.findMany({
       where: { organizationId, locationId, productId: { in: productIds } },
       select: { productId: true, variantId: true, quantity: true },
     });
     const quantities = new Map(balances.map((row) => [inventoryKey(row.productId, row.variantId), row.quantity]));
+    const released = await releasedLotQuantities(tx, organizationId, locationId, controlled);
+    for (const id of controlled) quantities.set(inventoryKey(id, null), released.get(id) ?? new Prisma.Decimal(0));
     for (const line of tracked) {
       const key = inventoryKey(line.productId, line.variantId);
       const reservedQuantity = reserved.get(key);
-      if (!queueOrder && !reservedQuantity) continue;
+      if (!queueOrder && !reservedQuantity && !line.lotControlled) continue;
       const remaining = (quantities.get(key) ?? new Prisma.Decimal(0)).minus(line.quantity);
       if (remaining.lt(reservedQuantity ?? 0)) throw new ConflictException({
         code: "INSUFFICIENT_STOCK", message: `There is not enough unreserved stock for ${line.variantNameSnapshot ?? line.productNameSnapshot}.`,

@@ -1,0 +1,116 @@
+.factory-workspace {
+  display: grid;
+  gap: 1rem;
+}
+.factory-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+}
+.factory-header h2,
+.factory-detail h3 {
+  margin: 0.25rem 0;
+}
+.factory-tabs [aria-pressed="true"],
+.factory-row[aria-pressed="true"] {
+  outline: 2px solid #2366a4;
+}
+.factory-split {
+  display: grid;
+  grid-template-columns: minmax(14rem, 1fr) minmax(0, 2.1fr);
+  align-items: start;
+  gap: 1rem;
+}
+.factory-row {
+  width: 100%;
+  display: grid;
+  gap: 0.3rem;
+  margin-block: 0.5rem;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.factory-detail {
+  display: grid;
+  gap: 0.8rem;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.factory-status {
+  display: inline-block;
+  width: fit-content;
+  padding: 0.28rem 0.55rem;
+  border-radius: 0.4rem;
+  background: #e3effa;
+  color: #153a5d;
+  font-weight: 700;
+}
+.factory-status[data-status="QC_HOLD"] {
+  background: #fff1cc;
+  color: #6c4901;
+}
+.factory-status[data-status="RECALLED"],
+.factory-status[data-status="REJECTED"] {
+  background: #fde7e9;
+  color: #8c202d;
+}
+.factory-metrics,
+.factory-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 9.5rem), 1fr));
+  gap: 0.7rem;
+}
+.factory-metrics div {
+  background: #edf3fa;
+  border-radius: 0.45rem;
+  padding: 0.65rem;
+}
+.factory-metrics dt {
+  color: #3f5e79;
+  font-size: 0.86rem;
+}
+.factory-metrics dd {
+  margin: 0.25rem 0 0;
+  font-weight: 700;
+}
+.factory-check {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+}
+.factory-check input {
+  width: auto;
+  min-width: auto;
+}
+.factory-form fieldset {
+  min-width: 0;
+}
+.factory-timeline {
+  padding-inline-start: 1.25rem;
+}
+.factory-timeline li {
+  padding: 0.55rem 0.1rem;
+  border-bottom: 1px solid #d7e0ea;
+}
+.factory-timeline span {
+  display: block;
+  color: #4c6176;
+  font-size: 0.85rem;
+}
+.factory-detail details,
+.factory-split details {
+  padding: 0.65rem;
+  border: 1px solid #cedce9;
+  border-radius: 0.45rem;
+}
+.factory-detail summary,
+.factory-split summary {
+  cursor: pointer;
+  font-weight: 700;
+}
+@media (max-width: 780px) {
+  .factory-split {
+    grid-template-columns: 1fr;
+  }
+}

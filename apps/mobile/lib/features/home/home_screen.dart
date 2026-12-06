@@ -14,6 +14,7 @@ import '../modules/module_config.dart';
 import '../modules/module_screen.dart';
 import '../modules/workspace_screen.dart';
 import '../modules/print_centre.dart';
+import '../manufacturing/manufacturing_screen.dart';
 import '../pos/pos_screen.dart';
 import '../purchases/purchases_screen.dart';
 import '../reconciliation/reconciliation_screen.dart';
@@ -38,17 +39,37 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
   DateTime lastActivity = DateTime.now();
   Duration idleDuration = const Duration(minutes: 5);
   bool locking = false;
+  bool showManufacturing = false;
   bool get idleLockEnabled => widget.membership.role == 'CASHIER';
 
   @override
   void initState() {
     super.initState();
+    if (widget.membership.hasPermission('manufacturing.read')) {
+      unawaited(_loadManufacturing());
+    }
     if (!idleLockEnabled) return;
     WidgetsBinding.instance.addObserver(this);
     GestureBinding.instance.pointerRouter.addGlobalRoute(_registerPointer);
     HardwareKeyboard.instance.addHandler(_registerKey);
     _trackActivity();
     unawaited(_loadIdleTimeout());
+  }
+
+  Future<void> _loadManufacturing() async {
+    try {
+      final details = await ref
+          .read(apiProvider)
+          .get<Map<String, dynamic>>(
+            '/organizations/${widget.membership.organizationId}',
+          );
+      if (mounted &&
+          const ['FACTORY', 'BAKERY'].contains(details['businessType'])) {
+        setState(() => showManufacturing = true);
+      }
+    } on Object {
+      // The workspace can be discovered once the business profile is available.
+    }
   }
 
   Future<void> _loadIdleTimeout() async {
@@ -148,6 +169,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
         membership: widget.membership,
         onOpenPos: canUsePos ? () => setState(() => index = 1) : null,
         onLogout: _logout,
+        showManufacturing: showManufacturing,
       ),
       if (canUsePos)
         PosScreen(membership: widget.membership, active: index == 1),
@@ -224,11 +246,13 @@ class DashboardTab extends StatelessWidget {
     required this.membership,
     this.onOpenPos,
     required this.onLogout,
+    this.showManufacturing = false,
   });
   final CurrentUser user;
   final Membership membership;
   final VoidCallback? onOpenPos;
   final VoidCallback onLogout;
+  final bool showManufacturing;
   static const paths = [
     'business-details',
     'products',
@@ -299,13 +323,31 @@ class DashboardTab extends StatelessWidget {
                   PopupMenuButton<String>(
                     onSelected: (value) {
                       if (value == 'logout') onLogout();
-                      if (['my-payslips', 'my-training', 'employee-services'].contains(value)) {
+                      if (value == 'manufacturing') {
+                        Navigator.of(context).push<void>(
+                          MaterialPageRoute(
+                            builder: (_) =>
+                                ManufacturingScreen(membership: membership),
+                          ),
+                        );
+                      }
+                      if ([
+                        'my-payslips',
+                        'my-training',
+                        'employee-services',
+                      ].contains(value)) {
                         Navigator.of(context).push(
                           MaterialPageRoute(
                             builder: (_) => switch (value) {
-                              'my-payslips' => MyPayslipsScreen(organizationId: membership.organizationId),
-                              'my-training' => MyTrainingScreen(organizationId: membership.organizationId),
-                              _ => EmployeeServicesScreen(organizationId: membership.organizationId),
+                              'my-payslips' => MyPayslipsScreen(
+                                organizationId: membership.organizationId,
+                              ),
+                              'my-training' => MyTrainingScreen(
+                                organizationId: membership.organizationId,
+                              ),
+                              _ => EmployeeServicesScreen(
+                                organizationId: membership.organizationId,
+                              ),
                             },
                           ),
                         );
@@ -336,6 +378,11 @@ class DashboardTab extends StatelessWidget {
                         ),
                       ),
                       const PopupMenuDivider(),
+                      if (showManufacturing)
+                        const PopupMenuItem(
+                          value: 'manufacturing',
+                          child: Text('Manufacturing'),
+                        ),
                       if (membership.hasPermission(
                         'organization.read',
                       )) ...const [

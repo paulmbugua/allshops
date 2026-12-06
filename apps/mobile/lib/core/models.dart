@@ -86,6 +86,7 @@ class PosProduct {
     required this.trackInventory,
     required this.allowNegativeStock,
     this.availableQuantity,
+    this.lotControlled = false,
   });
   final String productId;
   final String? variantId;
@@ -100,6 +101,7 @@ class PosProduct {
   final bool trackInventory;
   final bool allowNegativeStock;
   final String? availableQuantity;
+  final bool lotControlled;
   factory PosProduct.fromJson(Map<String, dynamic> json) => PosProduct(
     productId: json['productId'] as String,
     variantId: json['variantId'] as String?,
@@ -114,6 +116,7 @@ class PosProduct {
     trackInventory: json['trackInventory'] as bool? ?? false,
     allowNegativeStock: json['allowNegativeStock'] as bool? ?? false,
     availableQuantity: json['availableQuantity']?.toString(),
+    lotControlled: json['lotControlled'] == true,
   );
   String get key => '$productId:${variantId ?? 'BASE'}';
   Map<String, dynamic> toJson() => {
@@ -130,6 +133,7 @@ class PosProduct {
     'trackInventory': trackInventory,
     'allowNegativeStock': allowNegativeStock,
     'availableQuantity': availableQuantity,
+    'lotControlled': lotControlled,
   };
 }
 

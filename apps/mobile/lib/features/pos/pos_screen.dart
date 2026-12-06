@@ -854,6 +854,9 @@ class _PosScreenState extends ConsumerState<PosScreen> {
       ? value.toInt().toString()
       : value.toString();
   Future<void> _saveOffline(Map<String, dynamic> payment) async {
+    if (cart.values.any((line) => line.product.lotControlled)) {
+      throw ApiFailure('Reconnect before selling lot-controlled products.');
+    }
     if (deviceId == null || catalogueSnapshotAt == null) {
       throw Exception(
         'Offline POS is not enabled for this registered device. Reconnect first.',

@@ -149,7 +149,7 @@ export const businessProfiles: Record<string, BusinessProfile> = {
     },
   },
   FACTORY: {
-    label: "Factory / light manufacturing",
+    label: "Factory / manufacturing (including distillery)",
     search: "Find a finished product or pack SKU",
     catalogue: "Finished goods",
     shortcuts: ["Carton", "Pack", "Bulk"],

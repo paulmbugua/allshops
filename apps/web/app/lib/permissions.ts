@@ -56,6 +56,7 @@ const routePermissions: Array<[string, string[]]> = [
   ["/my-payslips", ["organization.read"]],
   ["/employee-services", ["organization.read"]],
   ["/discipline", ["organization.read"]],
+  ["/manufacturing", ["manufacturing.read"]],
   ["/learning", ["organization.read"]],
   ["/sales", ["sale.read"]],
   ["/restaurant", ["sale.read"]],

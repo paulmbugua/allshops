@@ -201,7 +201,7 @@ export class SyncService {
         }),
         prisma.branch.findUniqueOrThrow({ where: { id: branchId } }),
         prisma.product.findMany({
-          where: { organizationId: tenant.organizationId, isActive: true, ...publishedAt(branchId) },
+          where: { organizationId: tenant.organizationId, isActive: true, manufacturingSpec: { is: null }, ...publishedAt(branchId) },
           select: {
             id: true,
             name: true,

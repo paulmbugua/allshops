@@ -62,6 +62,9 @@ export default function MovementsPage() {
               "ADJUSTMENT_OUT",
               "KITCHEN_CONSUMPTION",
               "KITCHEN_WASTE",
+              "PRODUCTION_ISSUE",
+              "PRODUCTION_OUTPUT",
+              "PRODUCTION_WRITE_OFF",
               "TRANSFER_IN",
               "TRANSFER_OUT",
             ].map((value) => (
