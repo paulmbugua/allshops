@@ -38,6 +38,8 @@ const branchRoles = new Set([
 const roleGuidance: Record<string, string> = {
   OWNER: "Full control, ownership, security and subscription billing.",
   ADMIN: "Full administration except owner-only billing control.",
+  HR_MANAGER:
+    "All branches. Manages staff, leave, attendance, overtime, training and HR cases. Prepares payroll for separate approval.",
   MANAGER: "Business-wide operations, people, stock, reports and recovery.",
   BRANCH_MANAGER: "Manager capabilities constrained to one assigned branch.",
   POS_SUPERVISOR:
@@ -238,6 +240,7 @@ export default function UserSettingsPage() {
                   <option key={role.id} value={role.id}>
                     {role.name}
                     {branchRoles.has(role.code) ? " · branch" : ""}
+                    {role.code === "HR_MANAGER" ? " · all branches" : ""}
                   </option>
                 ))}
               </select>
@@ -312,6 +315,7 @@ export default function UserSettingsPage() {
                     <option key={role.id} value={role.id}>
                       {role.name}
                       {branchRoles.has(role.code) ? " · branch" : ""}
+                      {role.code === "HR_MANAGER" ? " · all branches" : ""}
                     </option>
                   ))}
                 </select>

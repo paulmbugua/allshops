@@ -526,6 +526,12 @@ export class UsersService {
   }
 
   private assertRoleScope(roleCode: string, branchId: string | null): void {
+    if (roleCode === "HR_MANAGER" && branchId) {
+      throw new ForbiddenException({
+        code: "ORGANIZATION_SCOPE_REQUIRED",
+        message: "Choose All branches when assigning the HR Manager role.",
+      });
+    }
     if (
       ["BRANCH_MANAGER", "POS_SUPERVISOR", "CASHIER", "SERVICE_STAFF"].includes(
         roleCode,

@@ -2,6 +2,7 @@
 import { useParams } from "next/navigation";
 import { useEffect, useState, type FormEvent } from "react";
 import { AppShell } from "../../components/app-shell";
+import { usePermissions } from "../../components/permission-context";
 import { api, selectedOrganization } from "../../lib/api";
 import type {
   Branch,
@@ -20,6 +21,16 @@ const days = [
   "Saturday",
 ];
 export default function StaffDetailPage() {
+  return (
+    <AppShell title="Staff profile">
+      <StaffDetails />
+    </AppShell>
+  );
+}
+
+function StaffDetails() {
+  const { can } = usePermissions();
+  const canReadCatalogue = can("catalogue.read");
   const { id } = useParams<{ id: string }>();
   const organizationId = selectedOrganization();
   const [staff, setStaff] = useState<Staff | null>(null);
@@ -32,16 +43,18 @@ export default function StaffDetailPage() {
     try {
       const [profile, products, branchRows, availability] = await Promise.all([
         api<Staff>(`/organizations/${organizationId}/staff/${id}`),
-        api<CataloguePaged<Product>>(
-          `/organizations/${organizationId}/products?pageSize=100&type=SERVICE`,
-        ),
+        canReadCatalogue
+          ? api<CataloguePaged<Product>>(
+              `/organizations/${organizationId}/products?pageSize=100&type=SERVICE`,
+            )
+          : null,
         api<Branch[]>(`/organizations/${organizationId}/branches`),
         api<Availability[]>(
           `/organizations/${organizationId}/staff/${id}/availability`,
         ),
       ]);
       setStaff(profile);
-      setServices(products.items);
+      setServices(products?.items ?? []);
       setBranches(branchRows);
       setRanges(availability);
     } catch (error) {
@@ -52,28 +65,30 @@ export default function StaffDetailPage() {
   }
   useEffect(() => {
     void load();
-  }, [organizationId, id]);
+  }, [organizationId, id, canReadCatalogue]);
   async function addService(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!organizationId) return;
-    const data = new FormData(event.currentTarget);
+    const form = event.currentTarget;
+    const data = new FormData(form);
     await api(`/organizations/${organizationId}/staff/${id}/services`, {
       method: "POST",
       body: JSON.stringify({ serviceProductId: data.get("serviceProductId") }),
     });
-    event.currentTarget.reset();
+    form.reset();
     setMessage("Service capability saved.");
     await load();
   }
   async function addBranch(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!organizationId) return;
-    const data = new FormData(event.currentTarget);
+    const form = event.currentTarget;
+    const data = new FormData(form);
     await api(`/organizations/${organizationId}/staff/${id}/branches`, {
       method: "POST",
       body: JSON.stringify({ branchId: data.get("branchId"), isPrimary: true }),
     });
-    event.currentTarget.reset();
+    form.reset();
     setMessage("Branch assignment saved.");
     await load();
   }
@@ -109,11 +124,11 @@ export default function StaffDetailPage() {
     await load();
   }
   return (
-    <AppShell title={staff?.displayName ?? "Staff profile"}>
+    <>
       {message && <p className="notice">{message}</p>}
       <div className="two-column">
         <section className="card">
-          <h2>Profile</h2>
+          <h2>{staff?.displayName ?? "Profile"}</h2>
           <p>{staff?.jobTitle ?? "No job title"}</p>
           <p>{staff?.phone ?? staff?.email ?? "No contact details"}</p>
           <p>{staff?.isBookable ? "Available for booking" : "Not bookable"}</p>
@@ -125,17 +140,19 @@ export default function StaffDetailPage() {
               </li>
             ))}
           </ul>
-          <form onSubmit={addService}>
-            <select required name="serviceProductId">
-              <option value="">Select service</option>
-              {services.map((row) => (
-                <option value={row.id} key={row.id}>
-                  {row.name}
-                </option>
-              ))}
-            </select>
-            <button>Add service</button>
-          </form>
+          {canReadCatalogue && can("staff.update") && (
+            <form onSubmit={addService}>
+              <select required name="serviceProductId">
+                <option value="">Select service</option>
+                {services.map((row) => (
+                  <option value={row.id} key={row.id}>
+                    {row.name}
+                  </option>
+                ))}
+              </select>
+              <button>Add service</button>
+            </form>
+          )}
         </section>
         <section className="card">
           <h2>Branches</h2>
@@ -185,6 +202,6 @@ export default function StaffDetailPage() {
           </form>
         </section>
       </div>
-    </AppShell>
+    </>
   );
 }

@@ -23,37 +23,39 @@ export default function NewStaffPage() {
   const [branchId, setBranchId] = useState("");
   const [canInvite, setCanInvite] = useState(false);
   const [message, setMessage] = useState("");
+  const organizationWideAccess =
+    roles.find((role) => role.id === roleId)?.code === "HR_MANAGER";
   useEffect(() => {
     if (!organizationId) return;
     void Promise.all([
-      api<{ id: string; name: string; code: string }[]>(
-        `/organizations/${organizationId}/roles`,
-      ),
       api<{ id: string; name: string }[]>(
         `/organizations/${organizationId}/branches`,
       ),
       api<CurrentUser>("/auth/me"),
     ])
-      .then(([roleRows, branchRows, me]) => {
+      .then(async ([branchRows, me]) => {
+        setBranches(branchRows);
+        setBranchId(branchRows[0]?.id ?? "");
+        const membership = me.memberships.find(
+          (row) => row.organizationId === organizationId,
+        );
+        if (
+          !membership?.permissions.includes("user.invite") ||
+          !membership.permissions.includes("role.assign")
+        )
+          return;
+        const roleRows = await api<typeof roles>(
+          `/organizations/${organizationId}/roles`,
+        );
         setRoles(
           roleRows.filter((role) => !["OWNER", "ADMIN"].includes(role.code)),
         );
-        setBranches(branchRows);
         setRoleId(
           roleRows.find((role) => role.code === "CASHIER")?.id ??
             roleRows[0]?.id ??
             "",
         );
-        setBranchId(branchRows[0]?.id ?? "");
-        const membership = me.memberships.find(
-          (row) => row.organizationId === organizationId,
-        );
-        setCanInvite(
-          Boolean(
-            membership?.permissions.includes("user.invite") &&
-            membership.permissions.includes("role.assign"),
-          ),
-        );
+        setCanInvite(true);
       })
       .catch(() => setCreateAccess(false));
   }, [organizationId]);
@@ -76,7 +78,7 @@ export default function NewStaffPage() {
               name: form.displayName,
               email: form.email,
               roleId,
-              branchId: branchId || null,
+              branchId: organizationWideAccess ? null : branchId || null,
             }),
           },
         );
@@ -179,24 +181,28 @@ export default function NewStaffPage() {
                       ))}
                     </select>
                   </label>
-                  <label>
-                    Primary branch
-                    <select
-                      value={branchId}
-                      onChange={(event) => setBranchId(event.target.value)}
-                      required
-                    >
-                      {branches.map((branch) => (
-                        <option key={branch.id} value={branch.id}>
-                          {branch.name}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
+                  {organizationWideAccess && (
+                    <p>HR Manager login covers all branches.</p>
+                  )}
                 </div>
               )}
             </div>
           )}
+          <label>
+            Primary branch
+            <select
+              value={branchId}
+              onChange={(event) => setBranchId(event.target.value)}
+              required={canInvite && createAccess && !organizationWideAccess}
+            >
+              <option value="">Choose a branch</option>
+              {branches.map((branch) => (
+                <option key={branch.id} value={branch.id}>
+                  {branch.name}
+                </option>
+              ))}
+            </select>
+          </label>
           {message && <p className="error">{message}</p>}
           <button>Create staff member</button>
         </form>

@@ -133,7 +133,7 @@ export function AppShell({
           {restaurant && can("sale.read") && <Link href="/restaurant">Restaurant</Link>}
           {manufacturing && can("manufacturing.read") && <Link href="/manufacturing">Manufacturing</Link>}
           {can("sale.read") && <Link href="/sales">{t("Sales history")}</Link>}
-          {can("organization.read") && any("sale.read", "shift.read", "report.export", "purchase.read") && (
+          {can("organization.read") && any("sale.read", "shift.read", "report.export", "purchase.read", "hr.clock.read", "hr.cases.manage") && (
             <Link href="/print-centre">Print Centre</Link>
           )}
           {can("report.dashboard") && (

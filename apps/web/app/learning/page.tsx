@@ -50,7 +50,9 @@ export default function LearningPage() {
 function Workspace() {
   const organization = selectedOrganization();
   const path = `/organizations/${organization}/learning`;
-  const { can } = usePermissions();
+  const { can, any } = usePermissions();
+  const canManageTraining =
+    can("staff.update") && any("learning.manage", "organization.update");
   const [admin, setAdmin] = useState(false);
   return (
     <div className="learning-workspace">
@@ -65,7 +67,7 @@ function Workspace() {
           >
             My training
           </button>
-          {can("organization.update", "staff.update") && (
+          {canManageTraining && (
             <button
               type="button"
               className="secondary"
@@ -78,7 +80,7 @@ function Workspace() {
         </nav>
       </header>
       {organization &&
-        (admin && can("organization.update", "staff.update") ? (
+        (admin && canManageTraining ? (
           <LearningAdmin key={path} path={path} />
         ) : (
           <Learner key={path} path={path} />

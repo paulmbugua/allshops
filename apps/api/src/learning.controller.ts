@@ -15,7 +15,10 @@ import {
 } from "@nestjs/common";
 import { Prisma, prisma } from "@allshops/database";
 import { z } from "zod";
-import { RequirePermission } from "./permissions.decorator.js";
+import {
+  RequireAnyPermission,
+  RequirePermission,
+} from "./permissions.decorator.js";
 import type { RequestContext } from "./security.types.js";
 import { assertUuid, parseInput } from "./validation.js";
 
@@ -118,7 +121,8 @@ export class LearningController {
     });
   }
 
-  @RequirePermission("organization.update", "staff.update")
+  @RequirePermission("staff.update")
+  @RequireAnyPermission("learning.manage", "organization.update")
   @Get("admin")
   @Header("Cache-Control", "private, no-store")
   async catalog(@Req() req: RequestContext, @Query() query: unknown) {
@@ -161,7 +165,8 @@ export class LearningController {
     return { courses, staff };
   }
 
-  @RequirePermission("organization.update", "staff.update")
+  @RequirePermission("staff.update")
+  @RequireAnyPermission("learning.manage", "organization.update")
   @Post("admin/courses")
   create(@Req() req: RequestContext, @Body() body: unknown) {
     const organizationId = this.admin(req);
@@ -175,7 +180,8 @@ export class LearningController {
     });
   }
 
-  @RequirePermission("organization.update", "staff.update")
+  @RequirePermission("staff.update")
+  @RequireAnyPermission("learning.manage", "organization.update")
   @Get("admin/courses/:courseId")
   @Header("Cache-Control", "private, no-store")
   async course(
@@ -200,7 +206,8 @@ export class LearningController {
     return course;
   }
 
-  @RequirePermission("organization.update", "staff.update")
+  @RequirePermission("staff.update")
+  @RequireAnyPermission("learning.manage", "organization.update")
   @Patch("admin/courses/:courseId")
   update(
     @Req() req: RequestContext,
@@ -240,7 +247,8 @@ export class LearningController {
     });
   }
 
-  @RequirePermission("organization.update", "staff.update")
+  @RequirePermission("staff.update")
+  @RequireAnyPermission("learning.manage", "organization.update")
   @Post("admin/courses/:courseId/assign")
   assign(
     @Req() req: RequestContext,

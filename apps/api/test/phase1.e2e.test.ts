@@ -20,6 +20,7 @@ const emails = {
   ownerA: `phase1-owner-a-${suffix}@example.com`,
   ownerB: `phase1-owner-b-${suffix}@example.com`,
   admin: `phase1-admin-${suffix}@example.com`,
+  hr: `phase1-hr-${suffix}@example.com`,
   cashier: `phase1-cashier-${suffix}@example.com`,
 };
 const organizationIds: string[] = [];
@@ -150,11 +151,13 @@ try {
     (role) => role.code === "BRANCH_MANAGER",
   );
   const adminRole = roleRows.find((role) => role.code === "ADMIN");
+  const hrRole = roleRows.find((role) => role.code === "HR_MANAGER");
   const ownerRole = roleRows.find((role) => role.code === "OWNER");
   assert.ok(cashierRole);
   assert.ok(supervisorRole);
   assert.ok(branchManagerRole);
   assert.ok(adminRole);
+  assert.ok(hrRole);
   assert.ok(ownerRole);
   const rolePermissionCodes = (role: RoleRow) =>
     role.permissions.map(({ permission }) => permission.code);
@@ -186,6 +189,92 @@ try {
   assert.ok(
     !(adminRoles.body as RoleRow[]).some((role) => role.code === "OWNER"),
   );
+  assert.ok(
+    (adminRoles.body as RoleRow[]).some((role) => role.id === hrRole.id),
+  );
+
+  const organizationPath = `/api/v1/organizations/${orgA}`;
+  const inviteHr = (branchId: string | null) =>
+    request(app.getHttpServer())
+      .post(`${organizationPath}/users`)
+      .set(bearer(adminToken))
+      .send({
+        name: "HR Manager",
+        email: emails.hr,
+        roleId: hrRole.id,
+        branchId,
+      });
+  const branchHrInvite = await inviteHr(branchA);
+  assert.equal(branchHrInvite.status, 403);
+  assert.equal(branchHrInvite.body.code, "ORGANIZATION_SCOPE_REQUIRED");
+  const hrInvite = await inviteHr(null);
+  assert.equal(hrInvite.status, 201, JSON.stringify(hrInvite.body));
+  const hrAccepted = await request(app.getHttpServer())
+    .post("/api/v1/auth/accept-invite")
+    .send({ token: hrInvite.body.invitationToken, password });
+  assert.equal(hrAccepted.status, 201);
+  const hrHeaders = bearer(hrAccepted.body.accessToken);
+  const hrClient = request(app.getHttpServer());
+  for (const path of [
+    "/staff",
+    "/learning/admin",
+    "/timekeeping/branches",
+    "/hr-cases/options",
+    "/payroll/branches",
+  ]) {
+    const result = await hrClient.get(organizationPath + path).set(hrHeaders);
+    assert.equal(result.status, 200, `${path}: ${JSON.stringify(result.body)}`);
+  }
+  const staffProfile = await hrClient
+    .post(organizationPath + "/staff")
+    .set(hrHeaders)
+    .send({ displayName: "HR-created employee" });
+  assert.equal(staffProfile.status, 201, JSON.stringify(staffProfile.body));
+  const branchAssignment = await hrClient
+    .post(`${organizationPath}/staff/${staffProfile.body.id}/branches`)
+    .set(hrHeaders)
+    .send({ branchId: branchA, isPrimary: true });
+  assert.equal(
+    branchAssignment.status,
+    201,
+    JSON.stringify(branchAssignment.body),
+  );
+  for (const path of ["/users", "/roles", "/products", "/sales"]) {
+    assert.equal(
+      (await hrClient.get(organizationPath + path).set(hrHeaders)).status,
+      403,
+      path,
+    );
+  }
+  assert.equal(
+    (
+      await hrClient
+        .patch(organizationPath)
+        .set(hrHeaders)
+        .send({ name: "Forbidden" })
+    ).status,
+    403,
+  );
+  assert.equal(
+    (
+      await hrClient
+        .post(
+          `${organizationPath}/payroll/${branchA}/entries/${randomUUID()}/approve`,
+        )
+        .set(hrHeaders)
+        .send({})
+    ).status,
+    403,
+  );
+  assert.equal(
+    (
+      await hrClient
+        .get(`/api/v1/organizations/${orgB}/hr-cases/options`)
+        .set(hrHeaders)
+    ).status,
+    403,
+  );
+
   const ownerEscalation = await request(app.getHttpServer())
     .post(`/api/v1/organizations/${orgA}/users`)
     .set(bearer(adminToken))
