@@ -2,6 +2,7 @@
 import Link from "next/link";
 import { useEffect, useState, type FormEvent } from "react";
 import { AppShell } from "../components/app-shell";
+import { Can } from "../components/permission-context";
 import { api, selectedOrganization } from "../lib/api";
 import type {
   Branch,
@@ -160,10 +161,14 @@ export default function AppointmentsPage() {
                 {staff.map((row) => (
                   <option key={row.id} value={row.id}>
                     {row.displayName}
+                    {row.employeeNumber ? ` · ${row.employeeNumber}` : ""}
                   </option>
                 ))}
               </select>
             </label>
+            <Can permissions={["staff.create"]}>
+              <Link href="/staff/new">Register a staff member</Link>
+            </Can>
             <label>
               Start
               <input required name="startAt" type="datetime-local" />

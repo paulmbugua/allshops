@@ -1,7 +1,12 @@
 "use client";
 
 import { useState, type FormEvent } from "react";
-import { api, selectOrganization, type CurrentUser } from "../lib/api";
+import {
+  api,
+  selectedOrganization,
+  selectOrganization,
+  type CurrentUser,
+} from "../lib/api";
 
 export default function ChangePasswordPage() {
   const [message, setMessage] = useState("");
@@ -25,9 +30,12 @@ export default function ChangePasswordPage() {
         }),
       });
       const user = await api<CurrentUser>("/auth/me");
-      const membership = user.memberships.find(
-        (item) => item.status === "ACTIVE",
-      );
+      const requested = selectedOrganization();
+      const membership =
+        user.memberships.find(
+          (item) =>
+            item.status === "ACTIVE" && item.organizationId === requested,
+        ) ?? user.memberships.find((item) => item.status === "ACTIVE");
       if (membership) {
         selectOrganization(membership.organizationId);
         const cashierReady = [

@@ -59,6 +59,7 @@ export interface AuthResult {
   accessToken: string;
   expiresIn: number;
   user: CurrentUser;
+  signInOrganizationId?: string;
   activationRequired?: boolean;
   activationToken?: string;
   emailDelivery?: "SENT" | "FAILED" | "NOT_CONFIGURED";

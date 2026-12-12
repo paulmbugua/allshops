@@ -60,7 +60,7 @@ export class OrganizationsService {
           organizationId: organization.id,
           userId,
           roleId: ownerRole.id,
-          employeeNumber: formatEmployeeNumber(prefix, 1),
+          employeeNumber: formatEmployeeNumber(1),
           status: "ACTIVE",
         },
       });
@@ -139,6 +139,7 @@ export class OrganizationsService {
         brandAccentColor: true,
         idleTimeoutMinutes: true,
         employeePrefix: true,
+        employeeLoginCode: true,
         currency: true,
         timezone: true,
         status: true,

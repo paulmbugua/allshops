@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { allocateEmployeeNumber } from "../src/public-identifiers.js";
 import { randomUUID } from "node:crypto";
 
 import { Test } from "@nestjs/testing";
@@ -832,10 +833,11 @@ try {
     beforeCounts,
   );
 
-  const retailStaff = await prisma.staffProfile.create({
+  const retailStaff = await prisma.$transaction(async (tx) => tx.staffProfile.create({
     data: { organizationId: org.id, displayName: "Retail payroll test", createdBy: ownerUser.id,
+      employeeNumber: await allocateEmployeeNumber(tx, org.id),
       branches: { create: { organizationId: org.id, branchId: org.branchId } } },
-  });
+  }));
   const universalPay = `/api/v1/organizations/${org.id}/payroll/${org.branchId}`;
   const profileSave = await request(server).patch(`${universalPay}/profiles/${retailStaff.id}`).set(bearer(owner)).send({
     basicMinor: 5_000_000, resident: true, kraPin: "A123456789Z", shaNumber: "SHA-123", nssfNumber: "NSSF-123",
@@ -1202,12 +1204,13 @@ try {
   const banquetPdf = await request(server).get(`${restaurant}/banquets/${firstQuote.body.id}/quote.pdf`).set(bearer(owner));
   assert.equal(banquetPdf.status, 200);
   assert.match(banquetPdf.headers["content-type"] ?? "", /^application\/pdf/);
-  const employee = await prisma.staffProfile.create({
+  const employee = await prisma.$transaction(async (tx) => tx.staffProfile.create({
     data: {
       organizationId: org.id, displayName: "Banquet shift employee", createdBy: ownerUser.id,
+      employeeNumber: await allocateEmployeeNumber(tx, org.id),
       branches: { create: { organizationId: org.id, branchId: org.branchId, isPrimary: true } },
     },
-  });
+  }));
   const pay = {
     period: "2026-12", basicMinor: 3_000_000, extraMinor: 200_000, taxMinor: 250_000,
     statutoryMinor: 150_000, advanceMinor: 50_000, expectedUpdatedAt: null,

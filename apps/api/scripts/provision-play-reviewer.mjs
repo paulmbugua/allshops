@@ -97,22 +97,31 @@ try {
       },
     });
 
-    await tx.organizationUser.upsert({
-      where: {
-        organizationId_userId: {
-          organizationId: organization.id,
-          userId: user.id,
-        },
-      },
-      update: { roleId: ownerRole.id, branchId: null, status: "ACTIVE" },
-      create: {
+    const membership = await tx.organizationUser.findUnique({
+      where: { organizationId_userId: { organizationId: organization.id, userId: user.id } },
+      select: { id: true },
+    });
+    if (membership) {
+      await tx.organizationUser.update({
+        where: { id: membership.id },
+        data: { roleId: ownerRole.id, branchId: null, status: "ACTIVE" },
+      });
+    } else {
+      const sequence = await tx.organization.update({
+        where: { id: organization.id },
+        data: { nextEmployeeNumber: { increment: 1 } },
+        select: { nextEmployeeNumber: true },
+      });
+      const employeeNumber = sequence.nextEmployeeNumber - 1;
+      if (employeeNumber > 9999) throw new Error("No employee numbers remain for the review company.");
+      await tx.organizationUser.create({ data: {
         organizationId: organization.id,
         userId: user.id,
         roleId: ownerRole.id,
-        employeeNumber: "A-0001",
+        employeeNumber: String(employeeNumber).padStart(4, "0"),
         status: "ACTIVE",
-      },
-    });
+      } });
+    }
 
     const periodStart = new Date();
     const periodEnd = new Date(periodStart);

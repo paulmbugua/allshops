@@ -698,14 +698,13 @@ export class PayrollController {
     return prisma
       .$transaction(
         async (tx) => {
-          await this.requireOutletStaff(
+          const staff = await this.requireOutletStaff(
             tx,
             scope.organizationId,
             branchId,
             staffId,
           );
-          if (
-            !(await tx.organizationUser.findFirst({
+          const membership = await tx.organizationUser.findFirst({
               where: {
                 organizationId: scope.organizationId,
                 userId,
@@ -713,9 +712,9 @@ export class PayrollController {
                 OR: [{ branchId }, { branchId: null }],
                 user: { status: "ACTIVE" },
               },
-              select: { id: true },
-            }))
-          )
+              select: { id: true, employeeNumber: true, legacyEmployeeNumber: true },
+            });
+          if (!membership)
             throw new BadRequestException(
               "Choose an active user from this branch or head office.",
             );
@@ -731,6 +730,15 @@ export class PayrollController {
             throw new ConflictException(
               "This profile already has a user account.",
             );
+          if (staff.employeeNumber !== membership.employeeNumber) {
+            await tx.organizationUser.update({
+              where: { id: membership.id },
+              data: {
+                employeeNumber: staff.employeeNumber,
+                legacyEmployeeNumber: membership.legacyEmployeeNumber ?? membership.employeeNumber,
+              },
+            });
+          }
           await this.audit(
             tx,
             req,

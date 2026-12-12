@@ -90,15 +90,30 @@ export const registerSchema = z.object({
   clientSurface: z.enum(["WEB", "MOBILE"]).default("WEB"),
 });
 
-export const loginSchema = z.object({
-  email: z.string().trim().toLowerCase().email(),
-  password: z.string().min(8).max(128),
-});
+const loginPassword = z.string().min(8).max(128);
+const employeeLoginNumber = z.string().trim().regex(/^(?!0000)[0-9]{4}$/);
+export const loginSchema = z.union([
+  z.object({
+    email: z.string().trim().toLowerCase().email(),
+    password: loginPassword,
+  }).strict(),
+  z.object({
+    employeeNumber: employeeLoginNumber,
+    organizationId: z.string().uuid(),
+    password: loginPassword,
+  }).strict(),
+  z.object({
+    employeeNumber: employeeLoginNumber,
+    companyCode: z.string().trim().toUpperCase().regex(/^[A-F0-9]{12}$/),
+    password: loginPassword,
+  }).strict(),
+]);
 
 export const inviteUserSchema = z.object({
   email: z.string().trim().toLowerCase().email(),
   name: z.string().trim().min(2).max(120),
   roleId: z.string().uuid(),
+  staffProfileId: z.string().uuid().optional(),
   branchId: z.string().uuid().nullable().optional(),
   clientSurface: z.enum(["WEB", "MOBILE"]).default("WEB"),
 });

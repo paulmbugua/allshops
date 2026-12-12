@@ -312,8 +312,13 @@ class _MobileResetPasswordScreenState
 }
 
 class TemporaryPasswordScreen extends ConsumerStatefulWidget {
-  const TemporaryPasswordScreen({required this.user, super.key});
+  const TemporaryPasswordScreen({
+    required this.user,
+    this.organizationId,
+    super.key,
+  });
   final CurrentUser user;
+  final String? organizationId;
 
   @override
   ConsumerState<TemporaryPasswordScreen> createState() =>
@@ -363,7 +368,14 @@ class _TemporaryPasswordScreenState
         MaterialPageRoute(
           builder: (_) => HomeScreen(
             user: refreshed,
-            membership: refreshed.memberships.first,
+            membership:
+                refreshed.memberships
+                    .where(
+                      (membership) =>
+                          membership.organizationId == widget.organizationId,
+                    )
+                    .firstOrNull ??
+                refreshed.memberships.first,
           ),
         ),
         (_) => false,

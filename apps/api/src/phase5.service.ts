@@ -140,8 +140,9 @@ export class Phase5Service {
             select: { employeeNumber: true },
           })
         : null;
+      if (input.employeeNumber && input.employeeNumber !== linkedMembership?.employeeNumber)
+        throw new BadRequestException("AllShops assigns the employee number automatically.");
       const employeeNumber =
-        input.employeeNumber ??
         linkedMembership?.employeeNumber ??
         (await allocateEmployeeNumber(tx, tenant.organizationId));
       if (
@@ -188,6 +189,7 @@ export class Phase5Service {
             OR: [
               "displayName",
               "employeeNumber",
+              "legacyEmployeeNumber",
               "phone",
               "email",
               "jobTitle",
@@ -268,12 +270,15 @@ export class Phase5Service {
     input: UpdateStaffInput,
   ) {
     return this.serializable(async (tx) => {
-      await this.requireStaff(tx, tenant.organizationId, staffId);
-      if (input.userId)
-        await this.requireMember(tx, tenant.organizationId, input.userId);
+      const previous = await this.requireStaff(tx, tenant.organizationId, staffId);
+      const { employeeNumber, userId: linkedUserId, ...profile } = input;
+      if (employeeNumber !== undefined && employeeNumber !== previous.employeeNumber)
+        throw new BadRequestException("The employee number is permanent.");
+      if (linkedUserId !== undefined && linkedUserId !== previous.userId)
+        throw new BadRequestException("Use the staff account invitation or payroll account linking workflow.");
       const staff = await tx.staffProfile.update({
         where: { id: staffId },
-        data: input,
+        data: profile,
       });
       await this.audit(
         tx,

@@ -4,7 +4,7 @@ import {
   Injectable,
   NotFoundException,
 } from "@nestjs/common";
-import { prisma } from "@allshops/database";
+import { Prisma, prisma } from "@allshops/database";
 import type {
   InviteUserInput,
   UpdateMembershipInput,
@@ -78,9 +78,11 @@ export class UsersService {
           tenant.organizationId,
           "users.max",
         );
-        const employeeNumber = await allocateEmployeeNumber(
+        const employeeNumber = await this.employeeNumberForInvite(
           tx,
-          tenant.organizationId,
+          tenant,
+          input,
+          existingUser.id,
         );
         const created = await tx.organizationUser.create({
           data: {
@@ -134,9 +136,11 @@ export class UsersService {
           status: "INVITED",
         },
       });
-      const employeeNumber = await allocateEmployeeNumber(
+      const employeeNumber = await this.employeeNumberForInvite(
         tx,
-        tenant.organizationId,
+        tenant,
+        input,
+        user.id,
       );
       const membership = await tx.organizationUser.create({
         data: {
@@ -187,6 +191,7 @@ export class UsersService {
       where: { id: tenant.organizationId },
       select: {
         name: true,
+        employeeLoginCode: true,
         logoUrl: true,
         brandPrimaryColor: true,
         brandAccentColor: true,
@@ -207,6 +212,7 @@ export class UsersService {
           organizationName: organization.name,
           roleName: role.name,
           employeeNumber: result.employeeNumber,
+          companyCode: organization.employeeLoginCode,
           branchName: branch?.name,
           invitationToken,
           temporaryPassword: credentials.temporaryPassword,
@@ -361,6 +367,7 @@ export class UsersService {
         organization: {
           select: {
             name: true,
+            employeeLoginCode: true,
             logoUrl: true,
             brandPrimaryColor: true,
             brandAccentColor: true,
@@ -428,6 +435,7 @@ export class UsersService {
           organizationName: membership.organization.name,
           roleName: membership.role.name,
           employeeNumber: membership.employeeNumber,
+          companyCode: membership.organization.employeeLoginCode,
           branchName: membership.branch?.name,
           invitationToken,
           temporaryPassword: credentials.temporaryPassword,
@@ -484,6 +492,67 @@ export class UsersService {
       },
     });
     return { emailDelivery: delivery.status };
+  }
+
+  private async employeeNumberForInvite(
+    tx: Prisma.TransactionClient,
+    tenant: TenantContext,
+    input: InviteUserInput,
+    userId: string,
+  ) {
+    const existing = await tx.staffProfile.findUnique({
+      where: {
+        organizationId_userId: {
+          organizationId: tenant.organizationId,
+          userId,
+        },
+      },
+      select: { id: true },
+    });
+    const staffId = input.staffProfileId ?? existing?.id;
+    if (!staffId) return allocateEmployeeNumber(tx, tenant.organizationId);
+    if (existing && existing.id !== staffId)
+      throw new ConflictException(
+        "This account already has a different staff record.",
+      );
+    const where: Prisma.StaffProfileWhereInput = {
+      id: staffId,
+      organizationId: tenant.organizationId,
+      isActive: true,
+      OR: [
+        { userId },
+        { userId: null, email: { equals: input.email, mode: "insensitive" } },
+      ],
+      ...(tenant.branchId && {
+        branches: { some: { branchId: tenant.branchId, isActive: true } },
+      }),
+    };
+    const staff = await tx.staffProfile.findFirst({
+      where,
+      select: { employeeNumber: true },
+    });
+    if (!staff?.employeeNumber)
+      throw new ConflictException(
+        "Choose an active staff record with the same email address and no other linked account.",
+      );
+    const changed = await tx.staffProfile.updateMany({
+      where,
+      data: { userId },
+    });
+    if (!changed.count)
+      throw new ConflictException(
+        "This staff record changed. Reload and try again.",
+      );
+    await tx.auditLog.create({
+      data: {
+        organizationId: tenant.organizationId,
+        action: "STAFF_ACCOUNT_LINKED",
+        entityType: "StaffProfile",
+        entityId: staffId,
+        afterJson: { userId },
+      },
+    });
+    return staff.employeeNumber;
   }
 
   private async role(organizationId: string, roleId: string) {

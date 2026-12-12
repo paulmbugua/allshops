@@ -373,6 +373,7 @@ model Organization {
   brandAccentColor   String             @default("#FFCF5C")
   idleTimeoutMinutes Int                @default(5)
   employeePrefix     String             @default("EMP")
+  employeeLoginCode  String             @unique @default(dbgenerated("upper(substr(replace((gen_random_uuid())::text, '-'::text, ''::text), 1, 12))"))
   nextEmployeeNumber Int                @default(1)
   nextBranchNumber   Int                @default(1)
   status             OrganizationStatus @default(TRIAL)
@@ -685,6 +686,7 @@ model OrganizationUser {
   roleId         String           @db.Uuid
   branchId       String?          @db.Uuid
   employeeNumber String
+  legacyEmployeeNumber String?
   status         MembershipStatus @default(ACTIVE)
   createdAt      DateTime         @default(now())
   updatedAt      DateTime         @updatedAt
@@ -2406,7 +2408,8 @@ model StaffProfile {
   displayName    String
   phone          String?
   email          String?
-  employeeNumber String?
+  employeeNumber String
+  legacyEmployeeNumber String?
   jobTitle       String?
   isBookable     Boolean  @default(true)
   isActive       Boolean  @default(true)

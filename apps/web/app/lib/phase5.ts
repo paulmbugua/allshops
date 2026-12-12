@@ -10,6 +10,7 @@ export interface Staff {
   phone?: string | null;
   email?: string | null;
   employeeNumber?: string | null;
+  legacyEmployeeNumber?: string | null;
   jobTitle?: string | null;
   isBookable: boolean;
   isActive: boolean;

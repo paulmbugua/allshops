@@ -126,8 +126,8 @@ export default function NewStaffPage() {
             />
           </label>
           <p className="notice">
-            The employee ID is generated automatically from your company
-            initials.
+            AllShops assigns a permanent four-digit employee number when the
+            staff record is created.
           </p>
           <label>
             Job title

@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../app.dart';
 import '../../core/api_client.dart';
@@ -24,7 +25,10 @@ class LoginScreen extends ConsumerStatefulWidget {
 
 class _LoginScreenState extends ConsumerState<LoginScreen> {
   final email = TextEditingController();
+  final employeeNumber = TextEditingController();
+  final companyCode = TextEditingController();
   final password = TextEditingController();
+  bool employeeSignIn = false;
   bool busy = false;
   bool resending = false;
   bool activationRequired = false;
@@ -34,16 +38,35 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
   void initState() {
     super.initState();
     email.text = widget.initialEmail ?? '';
+    employeeSignIn = widget.registerOrganizationId != null;
   }
 
   @override
   void dispose() {
     email.dispose();
+    employeeNumber.dispose();
+    companyCode.dispose();
     password.dispose();
     super.dispose();
   }
 
   Future<void> submit() async {
+    if (busy) return;
+    if (employeeSignIn &&
+        (!RegExp(r'^(?!0000)[0-9]{4}$').hasMatch(employeeNumber.text) ||
+            (widget.registerOrganizationId == null &&
+                !RegExp(
+                  r'^[A-Fa-f0-9]{12}$',
+                ).hasMatch(companyCode.text.trim())))) {
+      setState(
+        () => error = tr(
+          context,
+          'Enter your four-digit employee number and company code.',
+          'Weka namba yako ya mfanyakazi ya tarakimu nne na msimbo wa kampuni.',
+        ),
+      );
+      return;
+    }
     setState(() {
       busy = true;
       error = null;
@@ -53,13 +76,30 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
     try {
       await widget.clearingSession;
       if (!mounted) return;
-      final body = await ref.read(apiProvider).login(email.text, password.text);
+      final body = await ref
+          .read(apiProvider)
+          .login(
+            employeeSignIn ? employeeNumber.text : email.text,
+            password.text,
+            organizationId: employeeSignIn
+                ? widget.registerOrganizationId
+                : null,
+            companyCode: employeeSignIn && widget.registerOrganizationId == null
+                ? companyCode.text
+                : null,
+          );
       final user = CurrentUser.fromJson(body['user'] as Map<String, dynamic>);
+      final requestedOrganizationId =
+          body['signInOrganizationId'] as String? ??
+          widget.registerOrganizationId;
       if (!mounted) return;
       if (user.mustChangePassword) {
         await Navigator.of(context).pushReplacement(
           MaterialPageRoute(
-            builder: (_) => TemporaryPasswordScreen(user: user),
+            builder: (_) => TemporaryPasswordScreen(
+              user: user,
+              organizationId: requestedOrganizationId,
+            ),
           ),
         );
         return;
@@ -75,8 +115,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                 user.memberships
                     .where(
                       (member) =>
-                          member.organizationId ==
-                          widget.registerOrganizationId,
+                          member.organizationId == requestedOrganizationId,
                     )
                     .firstOrNull ??
                 user.memberships.first,
@@ -171,15 +210,81 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                   ),
                 ),
                 const SizedBox(height: 36),
-                TextField(
-                  controller: email,
-                  keyboardType: TextInputType.emailAddress,
-                  textInputAction: TextInputAction.next,
+                DropdownButtonFormField<bool>(
+                  initialValue: employeeSignIn,
                   decoration: InputDecoration(
-                    labelText: tr(context, 'Email address', 'Barua pepe'),
-                    prefixIcon: const Icon(Icons.alternate_email_rounded),
+                    labelText: tr(context, 'Sign in with', 'Ingia kwa'),
                   ),
+                  items: [
+                    DropdownMenuItem(
+                      value: false,
+                      child: Text(tr(context, 'Email address', 'Barua pepe')),
+                    ),
+                    DropdownMenuItem(
+                      value: true,
+                      child: Text(
+                        tr(context, 'Employee number', 'Namba ya mfanyakazi'),
+                      ),
+                    ),
+                  ],
+                  onChanged: busy
+                      ? null
+                      : (value) {
+                          setState(() {
+                            employeeSignIn = value ?? false;
+                            activationRequired = false;
+                            activationSent = false;
+                            error = null;
+                          });
+                        },
                 ),
+                const SizedBox(height: 14),
+                if (employeeSignIn) ...[
+                  if (widget.registerOrganizationId == null) ...[
+                    TextField(
+                      controller: companyCode,
+                      textCapitalization: TextCapitalization.characters,
+                      maxLength: 12,
+                      textInputAction: TextInputAction.next,
+                      decoration: InputDecoration(
+                        labelText: tr(
+                          context,
+                          'Company code',
+                          'Msimbo wa kampuni',
+                        ),
+                        helperText: tr(
+                          context,
+                          'Use the code in your invitation.',
+                          'Tumia msimbo kwenye mwaliko wako.',
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 14),
+                  ],
+                  TextField(
+                    controller: employeeNumber,
+                    keyboardType: TextInputType.number,
+                    inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                    maxLength: 4,
+                    textInputAction: TextInputAction.next,
+                    decoration: InputDecoration(
+                      labelText: tr(
+                        context,
+                        'Employee number',
+                        'Namba ya mfanyakazi',
+                      ),
+                    ),
+                  ),
+                ] else
+                  TextField(
+                    controller: email,
+                    keyboardType: TextInputType.emailAddress,
+                    textInputAction: TextInputAction.next,
+                    decoration: InputDecoration(
+                      labelText: tr(context, 'Email address', 'Barua pepe'),
+                      prefixIcon: const Icon(Icons.alternate_email_rounded),
+                    ),
+                  ),
                 const SizedBox(height: 14),
                 TextField(
                   controller: password,

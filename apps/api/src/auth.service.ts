@@ -365,18 +365,24 @@ export class AuthService {
   }
 
   async login(input: LoginInput, request: RequestContext) {
-    const user = await prisma.user.findUnique({
-      where: { email: input.email },
-      include: {
-        accountTokens: {
+    const membership = "employeeNumber" in input
+      ? await prisma.organizationUser.findFirst({
           where: {
-            type: "EMAIL_ACTIVATION",
+            employeeNumber: input.employeeNumber,
+            status: "ACTIVE",
+            organization: {
+              status: { in: ["ACTIVE", "TRIAL"] },
+              ...("organizationId" in input
+                ? { id: input.organizationId }
+                : { employeeLoginCode: input.companyCode }),
+            },
           },
-          select: { id: true },
-          take: 1,
-        },
-      },
-    });
+          include: { user: true },
+        })
+      : null;
+    const user = "email" in input
+      ? await prisma.user.findUnique({ where: { email: input.email } })
+      : membership?.user;
     const passwordValid = await verify(
       user?.passwordHash || (await hash("invalid-password", passwordOptions)),
       input.password,
@@ -390,12 +396,16 @@ export class AuthService {
           entityType: "User",
           entityId: user?.id,
           ipAddress: this.ip(request),
-          afterJson: { email: input.email },
+          afterJson: "email" in input
+            ? { email: input.email }
+            : { method: "EMPLOYEE_NUMBER" },
         },
       });
       throw new UnauthorizedException({
         code: "INVALID_CREDENTIALS",
-        message: "The email or password is incorrect.",
+        message: "email" in input
+          ? "The email or password is incorrect."
+          : "The company, employee number or password is incorrect.",
       });
     }
     if (!user.emailVerifiedAt) {
@@ -420,7 +430,10 @@ export class AuthService {
         },
       }),
     ]);
-    return this.createSession(user.id, request);
+    const session = await this.createSession(user.id, request);
+    return membership
+      ? { ...session, signInOrganizationId: membership.organizationId }
+      : session;
   }
 
   async refresh(refreshToken: string, request: RequestContext) {

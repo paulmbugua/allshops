@@ -11,11 +11,19 @@ export default function LoginPage() {
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
   const [idle, setIdle] = useState(false);
+  const [organizationId, setOrganizationId] = useState<string | null>(null);
+  const [employeeSignIn, setEmployeeSignIn] = useState(false);
   useEffect(() => {
     const query = new URLSearchParams(window.location.search);
     const organizationId = query.get("organization");
     setIdle(query.get("reason") === "idle");
-    if (organizationId) selectOrganization(organizationId);
+    if (
+      organizationId &&
+      /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(organizationId)
+    ) {
+      setOrganizationId(organizationId);
+      setEmployeeSignIn(true);
+    }
   }, []);
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -26,17 +34,32 @@ export default function LoginPage() {
       const result = await api<AuthResult>("/auth/login", {
         method: "POST",
         body: JSON.stringify({
-          email: data.get("email"),
+          ...(employeeSignIn
+            ? {
+                employeeNumber: data.get("employeeNumber"),
+                ...(organizationId
+                  ? { organizationId }
+                  : { companyCode: data.get("companyCode") }),
+              }
+            : { email: data.get("email") }),
           password: data.get("password"),
         }),
       });
       setAccessToken(result.accessToken);
+      const requested = result.signInOrganizationId ?? organizationId;
+      if (
+        requested &&
+        result.user.memberships.some(
+          (item) =>
+            item.status === "ACTIVE" && item.organizationId === requested,
+        )
+      )
+        selectOrganization(requested);
       if (result.user.mustChangePassword) {
         window.location.assign("/change-password");
         return;
       }
       const query = new URLSearchParams(window.location.search);
-      const requested = query.get("organization");
       const membership =
         result.user.memberships.find(
           (item) =>
@@ -45,8 +68,14 @@ export default function LoginPage() {
       if (membership) {
         selectOrganization(membership.organizationId);
         const employeeNotice = query.get("employeeNotice");
-        if (membership.organizationId === requested && employeeNotice && /^[\da-f-]{36}$/i.test(employeeNotice)) {
-          window.location.assign(`/discipline?case=${encodeURIComponent(employeeNotice)}`);
+        if (
+          membership.organizationId === requested &&
+          employeeNotice &&
+          /^[\da-f-]{36}$/i.test(employeeNotice)
+        ) {
+          window.location.assign(
+            `/discipline?case=${encodeURIComponent(employeeNotice)}`,
+          );
           return;
         }
         const cashierReady = [
@@ -65,13 +94,60 @@ export default function LoginPage() {
   return (
     <main className={idle ? "auth-page register-sign-in" : "auth-page"}>
       <form className="card form" onSubmit={submit}>
-        <span className="eyebrow">{idle ? "AllShops · Staff access" : "Merchant access"}</span>
+        <span className="eyebrow">
+          {idle ? "AllShops · Staff access" : "Merchant access"}
+        </span>
         <h1>{idle ? "Register locked" : "Welcome back"}</h1>
         {idle && <p>Sign in with your staff account to reopen the register.</p>}
         <label>
-          Email
-          <input name="email" type="email" required autoComplete="email" />
+          Sign in with
+          <select
+            value={employeeSignIn ? "employee" : "email"}
+            onChange={(event) => {
+              setEmployeeSignIn(event.target.value === "employee");
+              setError("");
+            }}
+          >
+            <option value="email">Email address</option>
+            <option value="employee">Employee number</option>
+          </select>
         </label>
+        {employeeSignIn ? (
+          <>
+            {!organizationId && (
+              <label>
+                Company code
+                <input
+                  name="companyCode"
+                  required
+                  pattern="[A-Fa-f0-9]{12}"
+                  maxLength={12}
+                  autoCapitalize="characters"
+                />
+                <small>
+                  Find this in your invitation or ask your company
+                  administrator.
+                </small>
+              </label>
+            )}
+            <label>
+              Employee number
+              <input
+                name="employeeNumber"
+                required
+                inputMode="numeric"
+                pattern="[0-9]{4}"
+                maxLength={4}
+                autoComplete="username"
+              />
+            </label>
+          </>
+        ) : (
+          <label>
+            Email
+            <input name="email" type="email" required autoComplete="email" />
+          </label>
+        )}
         <p className="auth-assist">
           <Link href="/forgot-password">Forgot password?</Link>
           {" · "}

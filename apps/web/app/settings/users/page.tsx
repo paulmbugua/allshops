@@ -2,6 +2,7 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { AppShell } from "../../components/app-shell";
 import { api, selectedOrganization, type CurrentUser } from "../../lib/api";
+import type { Staff } from "../../lib/phase5";
 interface Role {
   id: string;
   name: string;
@@ -57,6 +58,8 @@ export default function UserSettingsPage() {
   const [branches, setBranches] = useState<Branch[]>([]);
   const [permissions, setPermissions] = useState<string[]>([]);
   const [message, setMessage] = useState("");
+  const [companyCode, setCompanyCode] = useState("");
+  const [inviteProfile, setInviteProfile] = useState<Staff>();
   const organizationId = selectedOrganization();
   useEffect(() => {
     void load();
@@ -67,12 +70,17 @@ export default function UserSettingsPage() {
       return;
     }
     try {
-      const [memberRows, roleRows, branchRows, me] = await Promise.all([
-        api<Member[]>(`/organizations/${organizationId}/users`),
-        api<Role[]>(`/organizations/${organizationId}/roles`),
-        api<Branch[]>(`/organizations/${organizationId}/branches`),
-        api<CurrentUser>("/auth/me"),
-      ]);
+      const [memberRows, roleRows, branchRows, me, company] = await Promise.all(
+        [
+          api<Member[]>(`/organizations/${organizationId}/users`),
+          api<Role[]>(`/organizations/${organizationId}/roles`),
+          api<Branch[]>(`/organizations/${organizationId}/branches`),
+          api<CurrentUser>("/auth/me"),
+          api<{ employeeLoginCode: string }>(
+            `/organizations/${organizationId}`,
+          ),
+        ],
+      );
       const membership = me.memberships.find(
         (item) => item.organizationId === organizationId,
       );
@@ -80,6 +88,24 @@ export default function UserSettingsPage() {
       setRoles(roleRows);
       setBranches(branchRows);
       setPermissions(membership?.permissions ?? []);
+      setCompanyCode(company.employeeLoginCode);
+      const staffId = new URLSearchParams(window.location.search).get("staff");
+      if (
+        staffId &&
+        /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(staffId) &&
+        membership?.permissions.includes("user.invite") &&
+        membership.permissions.includes("role.assign")
+      ) {
+        const profile = await api<Staff>(
+          `/organizations/${organizationId}/staff/${staffId}`,
+        );
+        if (profile.isActive && !profile.user && profile.email)
+          setInviteProfile(profile);
+        else
+          setMessage(
+            "Choose an active, unlinked staff profile with an email address.",
+          );
+      }
     } catch (caught) {
       setMessage(
         caught instanceof Error ? caught.message : "Unable to load users.",
@@ -101,10 +127,15 @@ export default function UserSettingsPage() {
             email: data.get("email"),
             roleId: data.get("roleId"),
             branchId: data.get("branchId") || null,
+            staffProfileId: inviteProfile?.id,
           }),
         },
       );
       form.reset();
+      if (inviteProfile) {
+        setInviteProfile(undefined);
+        window.history.replaceState(null, "", "/settings/users");
+      }
       setMessage(
         result.emailDelivery === "SENT"
           ? `Invitation emailed. Employee ID ${result.employeeNumber ?? "generated"}. The team member will create a private password from the secure link.`
@@ -200,6 +231,11 @@ export default function UserSettingsPage() {
       <section className="card">
         <span className="eyebrow">Least-privilege access</span>
         <h2>Role allocation</h2>
+        {companyCode && (
+          <p>
+            Company sign-in code <strong>{companyCode}</strong>
+          </p>
+        )}
         <p className="muted">
           Assign the narrowest role needed. Branch roles cannot be saved without
           a branch, and nobody can grant permissions they do not hold.
@@ -291,8 +327,18 @@ export default function UserSettingsPage() {
           ))}
         </div>
         {canInvite && (
-          <form className="form compact" onSubmit={invite}>
+          <form
+            className="form compact"
+            key={inviteProfile?.id ?? "new"}
+            onSubmit={invite}
+          >
             <h2>Add user</h2>
+            {inviteProfile && (
+              <p>
+                Linking employee <strong>{inviteProfile.employeeNumber}</strong>{" "}
+                to this login.
+              </p>
+            )}
             <p className="muted">
               New users receive a branded activation link, their employee ID and
               a temporary password. After activation, their first sign-in
@@ -302,11 +348,22 @@ export default function UserSettingsPage() {
             <div className="form-grid">
               <label>
                 Name
-                <input name="name" required minLength={2} />
+                <input
+                  name="name"
+                  required
+                  minLength={2}
+                  defaultValue={inviteProfile?.displayName}
+                />
               </label>
               <label>
                 Email
-                <input name="email" type="email" required />
+                <input
+                  name="email"
+                  type="email"
+                  required
+                  defaultValue={inviteProfile?.email ?? ""}
+                  readOnly={Boolean(inviteProfile)}
+                />
               </label>
               <label>
                 Role

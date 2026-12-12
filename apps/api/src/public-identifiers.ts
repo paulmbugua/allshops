@@ -1,4 +1,5 @@
 import type { Prisma } from "@allshops/database";
+import { ConflictException } from "@nestjs/common";
 
 type Transaction = Prisma.TransactionClient;
 
@@ -12,8 +13,8 @@ export function employeePrefix(name: string): string {
     .toUpperCase();
 }
 
-export function formatEmployeeNumber(prefix: string, sequence: number) {
-  return `${prefix}-${String(sequence).padStart(4, "0")}`;
+export function formatEmployeeNumber(sequence: number) {
+  return String(sequence).padStart(4, "0");
 }
 
 export function formatBranchCode(name: string, sequence: number) {
@@ -33,12 +34,16 @@ export async function allocateEmployeeNumber(
   const organization = await tx.organization.update({
     where: { id: organizationId },
     data: { nextEmployeeNumber: { increment: 1 } },
-    select: { employeePrefix: true, nextEmployeeNumber: true },
+    select: { nextEmployeeNumber: true },
   });
-  return formatEmployeeNumber(
-    organization.employeePrefix,
-    organization.nextEmployeeNumber - 1,
-  );
+  const sequence = organization.nextEmployeeNumber - 1;
+  if (sequence > 9999) {
+    throw new ConflictException({
+      code: "EMPLOYEE_NUMBERS_EXHAUSTED",
+      message: "This company has issued all 9,999 employee numbers.",
+    });
+  }
+  return formatEmployeeNumber(sequence);
 }
 
 export async function allocateBranchCode(

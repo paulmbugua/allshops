@@ -242,11 +242,27 @@ class ApiClient {
     }
   }
 
-  Future<Map<String, dynamic>> login(String email, String password) async {
+  Future<Map<String, dynamic>> login(
+    String identifier,
+    String password, {
+    String? organizationId,
+    String? companyCode,
+  }) async {
     AppLogger.info('auth', 'login_started');
     final response = await _dio.post<Map<String, dynamic>>(
       '/auth/login',
-      data: {'email': email.trim(), 'password': password},
+      data: {
+        if (organizationId == null && companyCode == null)
+          'email': identifier.trim()
+        else ...{
+          'employeeNumber': identifier.trim(),
+          if (organizationId != null)
+            'organizationId': organizationId
+          else
+            'companyCode': companyCode!.trim(),
+        },
+        'password': password,
+      },
     );
     final body = response.data!;
     await _writeSecure('access_token', body['accessToken'] as String);

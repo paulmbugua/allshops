@@ -21,6 +21,7 @@ const emails = {
   ownerB: `phase1-owner-b-${suffix}@example.com`,
   admin: `phase1-admin-${suffix}@example.com`,
   hr: `phase1-hr-${suffix}@example.com`,
+  employee: `phase1-employee-${suffix}@example.com`,
   cashier: `phase1-cashier-${suffix}@example.com`,
 };
 const organizationIds: string[] = [];
@@ -228,8 +229,10 @@ try {
   const staffProfile = await hrClient
     .post(organizationPath + "/staff")
     .set(hrHeaders)
-    .send({ displayName: "HR-created employee" });
+    .send({ displayName: "HR-created employee", email: emails.employee });
   assert.equal(staffProfile.status, 201, JSON.stringify(staffProfile.body));
+  const employeeNumber = staffProfile.body.employeeNumber as string;
+  assert.match(employeeNumber, /^[0-9]{4}$/);
   const branchAssignment = await hrClient
     .post(`${organizationPath}/staff/${staffProfile.body.id}/branches`)
     .set(hrHeaders)
@@ -239,6 +242,73 @@ try {
     201,
     JSON.stringify(branchAssignment.body),
   );
+  const staffPath = `${organizationPath}/staff/${staffProfile.body.id}`;
+  assert.equal(
+    (
+      await hrClient
+        .patch(staffPath)
+        .set(hrHeaders)
+        .send({ employeeNumber: "9999" })
+    ).status,
+    400,
+  );
+  const company = await hrClient.get(organizationPath).set(hrHeaders);
+  const companyCode = company.body.employeeLoginCode as string;
+  assert.match(companyCode, /^[A-F0-9]{12}$/);
+  const employeeInvite = await hrClient
+    .post(organizationPath + "/users")
+    .set(bearer(adminToken))
+    .send({
+      name: "HR-created employee",
+      email: emails.employee,
+      branchId: branchA,
+      roleId: cashierRole.id,
+      staffProfileId: staffProfile.body.id,
+    });
+  assert.equal(employeeInvite.status, 201, JSON.stringify(employeeInvite.body));
+  assert.equal(employeeInvite.body.employeeNumber, employeeNumber);
+  const loginEmployee = (
+    company: { companyCode: string } | { organizationId: string },
+  ) =>
+    hrClient
+      .post("/api/v1/auth/login")
+      .send({ ...company, employeeNumber, password });
+  assert.equal((await loginEmployee({ companyCode })).status, 401);
+  const activatedEmployee = await hrClient
+    .post("/api/v1/auth/accept-invite")
+    .send({ token: employeeInvite.body.invitationToken, password });
+  assert.equal(activatedEmployee.status, 201);
+  const employeeLogin = await loginEmployee({
+    companyCode: companyCode.toLowerCase(),
+  });
+  assert.equal(employeeLogin.status, 201, JSON.stringify(employeeLogin.body));
+  assert.equal(employeeLogin.body.signInOrganizationId, orgA);
+  assert.equal(employeeLogin.body.user.email, emails.employee);
+  assert.equal((await loginEmployee({ organizationId: orgA })).status, 201);
+  assert.equal((await loginEmployee({ organizationId: orgB })).status, 401);
+  const membershipPath = `${organizationPath}/users/${employeeInvite.body.membershipId}`;
+  assert.equal(
+    (
+      await hrClient
+        .patch(membershipPath)
+        .set(bearer(adminToken))
+        .send({ status: "SUSPENDED" })
+    ).status,
+    200,
+  );
+  assert.equal((await loginEmployee({ companyCode })).status, 401);
+  const archived = await hrClient
+    .patch(staffPath)
+    .set(hrHeaders)
+    .send({ isActive: false });
+  assert.equal(archived.status, 200);
+  assert.equal(archived.body.employeeNumber, employeeNumber);
+  const otherStaff = await hrClient
+    .post(organizationPath + "/staff")
+    .set(hrHeaders)
+    .send({ displayName: "Later hire" });
+  assert.equal(otherStaff.status, 201);
+  assert.notEqual(otherStaff.body.employeeNumber, employeeNumber);
   for (const path of ["/users", "/roles", "/products", "/sales"]) {
     assert.equal(
       (await hrClient.get(organizationPath + path).set(hrHeaders)).status,

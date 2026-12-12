@@ -1,5 +1,6 @@
 "use client";
 import { useParams } from "next/navigation";
+import Link from "next/link";
 import { useEffect, useState, type FormEvent } from "react";
 import { AppShell } from "../../components/app-shell";
 import { usePermissions } from "../../components/permission-context";
@@ -123,15 +124,97 @@ function StaffDetails() {
     setMessage("Availability saved.");
     await load();
   }
+  async function saveProfile(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!organizationId) return;
+    const data = new FormData(event.currentTarget);
+    try {
+      const profile = await api<Staff>(
+        `/organizations/${organizationId}/staff/${id}`,
+        {
+          method: "PATCH",
+          body: JSON.stringify({
+            displayName: data.get("displayName"),
+            email: data.get("email") || null,
+            jobTitle: data.get("jobTitle") || null,
+            isActive: data.get("status") === "active",
+          }),
+        },
+      );
+      setStaff((current) => (current ? { ...current, ...profile } : profile));
+      setMessage("Staff record saved.");
+    } catch (error) {
+      setMessage(
+        error instanceof Error ? error.message : "Unable to save staff record.",
+      );
+    }
+  }
   return (
     <>
       {message && <p className="notice">{message}</p>}
       <div className="two-column">
         <section className="card">
           <h2>{staff?.displayName ?? "Profile"}</h2>
+          {staff?.employeeNumber && (
+            <p>
+              Employee number <strong>{staff.employeeNumber}</strong>
+            </p>
+          )}
+          {staff?.legacyEmployeeNumber &&
+            staff.legacyEmployeeNumber !== staff.employeeNumber && (
+              <p>Previous employee reference {staff.legacyEmployeeNumber}</p>
+            )}
           <p>{staff?.jobTitle ?? "No job title"}</p>
           <p>{staff?.phone ?? staff?.email ?? "No contact details"}</p>
           <p>{staff?.isBookable ? "Available for booking" : "Not bookable"}</p>
+          {staff?.isActive &&
+            !staff.user &&
+            staff.email &&
+            can("user.invite", "role.assign", "user.read") && (
+              <Link href={`/settings/users?staff=${staff.id}`}>
+                Invite to sign in
+              </Link>
+            )}
+          {staff && can("staff.update") && (
+            <form className="form" key={staff.id} onSubmit={saveProfile}>
+              <label>
+                Name
+                <input
+                  name="displayName"
+                  defaultValue={staff.displayName}
+                  required
+                />
+              </label>
+              <label>
+                Work email
+                <input
+                  name="email"
+                  type="email"
+                  defaultValue={staff.email ?? ""}
+                />
+              </label>
+              <label>
+                Job title
+                <input name="jobTitle" defaultValue={staff.jobTitle ?? ""} />
+              </label>
+              <label>
+                Employment status
+                <select
+                  name="status"
+                  defaultValue={staff.isActive ? "active" : "inactive"}
+                >
+                  <option value="active">Active</option>
+                  <option value="inactive">Inactive</option>
+                </select>
+              </label>
+              {staff.user && (
+                <small>
+                  Manage sign-in access separately in Settings → Users.
+                </small>
+              )}
+              <button>Save staff record</button>
+            </form>
+          )}
           <h2>Service capabilities</h2>
           <ul>
             {staff?.services?.map((row) => (
