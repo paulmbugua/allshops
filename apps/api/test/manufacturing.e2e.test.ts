@@ -139,7 +139,11 @@ try {
   );
   const updatedRecipe = (token: string, data: object) =>
     http.patch(`${f}/specs/${liquid}/recipe`).set(login(token)).send(data);
-  const ratio = { revision: 0, recipe: [{ productId: spirit, perUnit: "1" }] };
+  const initialRecipe = await prisma.manufacturingSpec.findUniqueOrThrow({
+    where: { productId: liquid },
+    select: { revision: true },
+  });
+  const ratio = { revision: initialRecipe.revision, recipe: [{ productId: spirit, perUnit: "1" }] };
   assert.equal((await updatedRecipe(reviewer, ratio)).status, 403);
   assert.equal(
     (await updatedRecipe(engineer, { ...ratio, minAbvBps: 0 })).status,
@@ -148,7 +152,7 @@ try {
   const recipeSaved = await updatedRecipe(engineer, ratio);
   assert.equal(recipeSaved.status, 200, JSON.stringify(recipeSaved.body));
   assert.equal(recipeSaved.body.minAbvBps, 3950);
-  assert.equal(recipeSaved.body.revision, 1);
+  assert.equal(recipeSaved.body.revision, ratio.revision + 1);
   assert.equal((await updatedRecipe(engineer, ratio)).status, 409);
   assert.equal(
     (
@@ -248,12 +252,12 @@ try {
     http.post(`${f}/batches/${id}/${step}`).set(login(token)).send(data);
   const bulk = await create(liquid, "BULK-001", "20");
   const laterRevision = await updatedRecipe(engineer, {
-    revision: 1,
+    revision: recipeSaved.body.revision,
     recipe: [{ productId: spirit, perUnit: "0.9" }],
   });
   assert.equal(laterRevision.status, 200, JSON.stringify(laterRevision.body));
   const plannedBatch = await http.get(`${f}/batches/${bulk}`).set(login(engineer));
-  assert.equal(plannedBatch.body.snapshot.revision, 1);
+  assert.equal(plannedBatch.body.snapshot.revision, recipeSaved.body.revision);
   assert.equal(plannedBatch.body.snapshot.recipe[0].perUnit, "1");
   assert.equal(
     (await http.post(`${f}/batches`).set(login(reviewer)).send({})).status,
