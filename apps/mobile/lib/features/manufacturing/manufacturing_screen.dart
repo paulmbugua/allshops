@@ -5,6 +5,7 @@ import '../../app.dart';
 import '../../core/api_client.dart';
 import '../../core/models.dart';
 import '../modules/print_centre.dart';
+import 'production_forms.dart';
 
 const _status = {
   'DRAFT': 'Planned',
@@ -47,7 +48,22 @@ class _ManufacturingScreenState extends ConsumerState<ManufacturingScreen> {
   @override
   void initState() {
     super.initState();
+    if (widget.membership.hasPermission('manufacturing.quality') &&
+        !widget.membership.hasPermission('manufacturing.run')) {
+      batchStatus = 'QC_HOLD';
+    }
     records = fetch();
+  }
+
+  Future<void> openForm({bool editRecipe = false}) async {
+    final saved = await Navigator.push<bool>(
+      context,
+      MaterialPageRoute(
+        builder: (_) =>
+            ProductionForm(api: api, root: root, editRecipe: editRecipe),
+      ),
+    );
+    if (mounted && saved == true) setState(() => records = fetch());
   }
 
   @override
@@ -64,6 +80,33 @@ class _ManufacturingScreenState extends ConsumerState<ManufacturingScreen> {
     ),
     body: Column(
       children: [
+        if (!showLots)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
+            child: Wrap(
+              spacing: 8,
+              children: [
+                if (widget.membership.hasPermission('manufacturing.run'))
+                  FilledButton.icon(
+                    onPressed: () => openForm(),
+                    icon: const Icon(Icons.add),
+                    label: const Text('Plan batch'),
+                  ),
+                if (widget.membership.branchId == null &&
+                    (widget.membership.hasPermission(
+                          'manufacturing.recipe.edit',
+                        ) ||
+                        widget.membership.hasPermission(
+                          'manufacturing.configure',
+                        )))
+                  OutlinedButton.icon(
+                    onPressed: () => openForm(editRecipe: true),
+                    icon: const Icon(Icons.edit_outlined),
+                    label: const Text('Mixing recipes'),
+                  ),
+              ],
+            ),
+          ),
         Padding(
           padding: const EdgeInsets.all(12),
           child: SegmentedButton<bool>(
@@ -487,6 +530,26 @@ class _RecordScreenState extends ConsumerState<_RecordScreen> {
               ListTile(
                 title: const Text('Quality reference'),
                 subtitle: Text('${row['qualityRef']}'),
+              ),
+            if (status == 'DRAFT' &&
+                widget.membership.hasPermission('manufacturing.run'))
+              FilledButton(
+                onPressed: () async {
+                  final saved = await Navigator.push<bool>(
+                    context,
+                    MaterialPageRoute(
+                      builder: (_) => ProductionForm(
+                        api: api,
+                        root: widget.apiRoot,
+                        batch: row,
+                      ),
+                    ),
+                  );
+                  if (mounted && saved == true) {
+                    setState(() => record = api.get(widget.path));
+                  }
+                },
+                child: const Text('Issue materials and start'),
               ),
             if (status == 'RUNNING' &&
                 widget.membership.hasPermission('manufacturing.run'))

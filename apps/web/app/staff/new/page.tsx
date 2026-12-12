@@ -23,8 +23,10 @@ export default function NewStaffPage() {
   const [branchId, setBranchId] = useState("");
   const [canInvite, setCanInvite] = useState(false);
   const [message, setMessage] = useState("");
+  const selectedRole = roles.find((role) => role.id === roleId);
   const organizationWideAccess =
-    roles.find((role) => role.id === roleId)?.code === "HR_MANAGER";
+    selectedRole?.code === "HR_MANAGER" ||
+    selectedRole?.code === "PRODUCTION_ENGINEER";
   useEffect(() => {
     if (!organizationId) return;
     void Promise.all([
@@ -182,7 +184,7 @@ export default function NewStaffPage() {
                     </select>
                   </label>
                   {organizationWideAccess && (
-                    <p>HR Manager login covers all branches.</p>
+                    <p>{selectedRole?.name} login covers all branches.</p>
                   )}
                 </div>
               )}

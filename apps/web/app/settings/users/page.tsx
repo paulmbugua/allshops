@@ -36,6 +36,7 @@ const branchRoles = new Set([
   "CASHIER",
   "SERVICE_STAFF",
 ]);
+const organizationRoles = new Set(["HR_MANAGER", "PRODUCTION_ENGINEER"]);
 const roleGuidance: Record<string, string> = {
   OWNER: "Full control, ownership, security and subscription billing.",
   ADMIN: "Full administration except owner-only billing control.",
@@ -47,6 +48,10 @@ const roleGuidance: Record<string, string> = {
     "POS operations, discounts, credit and audited error recovery.",
   CASHIER: "Branch POS, receipts, held sales and customer capture only.",
   INVENTORY_MANAGER: "Catalogue, purchasing, stock movement and valuation.",
+  PRODUCTION_ENGINEER:
+    "All branches. Edit mixing recipes and run production batches.",
+  QUALITY_REVIEWER:
+    "Review and release batches, manage excise stamps, and handle recalls.",
   ACCOUNTANT:
     "Financial records, balances, costs and reports without POS control.",
   SERVICE_STAFF: "Assigned appointments and own commissions.",
@@ -276,7 +281,7 @@ export default function UserSettingsPage() {
                   <option key={role.id} value={role.id}>
                     {role.name}
                     {branchRoles.has(role.code) ? " · branch" : ""}
-                    {role.code === "HR_MANAGER" ? " · all branches" : ""}
+                    {organizationRoles.has(role.code) ? " · all branches" : ""}
                   </option>
                 ))}
               </select>
@@ -372,7 +377,9 @@ export default function UserSettingsPage() {
                     <option key={role.id} value={role.id}>
                       {role.name}
                       {branchRoles.has(role.code) ? " · branch" : ""}
-                      {role.code === "HR_MANAGER" ? " · all branches" : ""}
+                      {organizationRoles.has(role.code)
+                        ? " · all branches"
+                        : ""}
                     </option>
                   ))}
                 </select>

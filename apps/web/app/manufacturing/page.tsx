@@ -357,12 +357,17 @@ function Workspace() {
   const [revision, bump] = useState(0);
   const [selected, setSelected] = useState("");
   const { can } = usePermissions();
+  const canConfigure = can("manufacturing.configure");
   const options = useData<Options>(path && `${path}/options`, revision);
   const refresh = () => bump((value) => value + 1);
   const tabs = [
     "Batches",
     "Lots",
-    ...(can("manufacturing.configure") ? ["SKU setup"] : []),
+    ...(canConfigure
+      ? ["SKU setup"]
+      : can("manufacturing.recipe.edit")
+        ? ["Recipes"]
+        : []),
     ...(can("manufacturing.quality") ? ["Excise stamps"] : []),
     "Registers",
   ];
@@ -376,7 +381,7 @@ function Workspace() {
             traceability.
           </p>
         </div>
-        <a href="/purchases">Purchasing</a>
+        {can("purchase.read") && <a href="/purchases">Purchasing</a>}
       </header>
       <nav className="actions factory-tabs" aria-label="Manufacturing sections">
         {tabs.map((name) => (
@@ -418,12 +423,13 @@ function Workspace() {
           }}
         />
       )}
-      {options?.value && tab === "SKU setup" && (
+      {options?.value && (tab === "SKU setup" || tab === "Recipes") && (
         <Specifications
           path={path}
           options={options.value}
           revision={revision}
           refresh={refresh}
+          recipeOnly={tab === "Recipes"}
         />
       )}
       {options?.value && tab === "Excise stamps" && (
@@ -444,37 +450,44 @@ function Specifications({
   options,
   revision,
   refresh,
+  recipeOnly,
 }: {
   path: string;
   options: Options;
   revision: number;
   refresh: () => void;
+  recipeOnly: boolean;
 }) {
   const [search, setSearch] = useState("");
   const [selected, setSelected] = useState("");
   const current = options.specs.find(({ productId }) => productId === selected);
+  const productionSpecs = options.specs.filter(
+    (item) => item.stage !== "INPUT" && item.product.isActive,
+  );
   const found = useData<Options>(
-    search ? `${path}/options?${query({ search })}` : "",
+    search && !recipeOnly ? `${path}/options?${query({ search })}` : "",
     revision,
   );
   return (
     <section className="card">
-      <h3>SKU and recipe setup</h3>
+      <h3>{recipeOnly ? "Mixing recipes" : "SKU and recipe setup"}</h3>
       <p>
-        Configure the intake materials first. Set up bulk liquid in litres and
-        each finished pack size as a separate SKU. Start lot control before
-        receiving stock for the SKU.
+        {recipeOnly
+          ? "Set material quantities per output unit. Changes apply to newly planned batches."
+          : "Configure the intake materials first. Set up bulk liquid in litres and each finished pack size as a separate SKU. Start lot control before receiving stock for the SKU."}
       </p>
       <div className="factory-fields">
-        <label>
-          Find a stock SKU
-          <input
-            type="search"
-            value={search}
-            onChange={(event) => setSearch(event.target.value)}
-            placeholder="Product or SKU"
-          />
-        </label>
+        {!recipeOnly && (
+          <label>
+            Find a stock SKU
+            <input
+              type="search"
+              value={search}
+              onChange={(event) => setSearch(event.target.value)}
+              placeholder="Product or SKU"
+            />
+          </label>
+        )}
         <label>
           Stock SKU
           <select
@@ -482,18 +495,25 @@ function Specifications({
             onChange={(event) => setSelected(event.target.value)}
           >
             <option value="">Select stock SKU</option>
-            {[
-              ...new Map(
-                [
-                  ...options.specs.map((item) => ({
-                    ...item.product,
-                    id: item.productId,
-                  })),
-                  ...((search ? found?.value?.products : options.products) ??
-                    []),
-                ].map((product) => [product.id, product]),
-              ).values(),
-            ].map((product) => (
+            {(recipeOnly
+              ? productionSpecs.map((item) => ({
+                  ...item.product,
+                  id: item.productId,
+                }))
+              : [
+                  ...new Map(
+                    [
+                      ...options.specs.map((item) => ({
+                        ...item.product,
+                        id: item.productId,
+                      })),
+                      ...((search
+                        ? found?.value?.products
+                        : options.products) ?? []),
+                    ].map((product) => [product.id, product]),
+                  ).values(),
+                ]
+            ).map((product) => (
               <option value={product.id} key={product.id}>
                 {product.name}
                 {product.sku ? ` · ${product.sku}` : ""}
@@ -507,14 +527,15 @@ function Specifications({
           {found.error}
         </p>
       )}
-      {selected && (
+      {selected && (!recipeOnly || current) && (
         <SpecForm
           key={`${selected}:${current?.revision ?? 0}`}
-          path={`${path}/specs/${selected}`}
+          path={`${path}/specs/${selected}${recipeOnly ? "/recipe" : ""}`}
           productId={selected}
           spec={current}
           options={options}
           refresh={refresh}
+          recipeOnly={recipeOnly}
         />
       )}
     </section>
@@ -527,12 +548,14 @@ function SpecForm({
   spec,
   options,
   refresh,
+  recipeOnly,
 }: {
   path: string;
   productId: string;
   spec?: Spec;
   options: Options;
   refresh: () => void;
+  recipeOnly: boolean;
 }) {
   const [stage, setStage] = useState(spec?.stage ?? "INPUT");
   const [stamps, setStamps] = useState(spec?.stampRequired ?? false);
@@ -545,106 +568,116 @@ function SpecForm({
     <ActionForm
       path={path}
       method="PATCH"
-      title="Save manufacturing specification"
+      title={
+        recipeOnly ? "Save mixing recipe" : "Save manufacturing specification"
+      }
       done={refresh}
-      encode={(form) => ({
-        stage,
-        revision: spec?.revision ?? 0,
-        recipe: stage === "INPUT" ? [] : parts,
-        packMl:
-          stage === "FINISHED"
-            ? spec
-              ? (spec.packMl ?? undefined)
-              : num(form, "packMl")
-            : undefined,
-        minAbvBps: percent(form, "minAbv"),
-        maxAbvBps: percent(form, "maxAbv"),
-        permitRef: val(form, "permitRef") || undefined,
-        stampRequired: stage === "FINISHED" && stamps,
-      })}
+      encode={(form) =>
+        recipeOnly
+          ? { revision: spec!.revision, recipe: parts }
+          : {
+              stage,
+              revision: spec?.revision ?? 0,
+              recipe: stage === "INPUT" ? [] : parts,
+              packMl:
+                stage === "FINISHED"
+                  ? spec
+                    ? (spec.packMl ?? undefined)
+                    : num(form, "packMl")
+                  : undefined,
+              minAbvBps: percent(form, "minAbv"),
+              maxAbvBps: percent(form, "maxAbv"),
+              permitRef: val(form, "permitRef") || undefined,
+              stampRequired: stage === "FINISHED" && stamps,
+            }
+      }
     >
-      <div className="factory-fields">
-        <label>
-          Manufacturing stage
-          <select
-            value={stage}
-            disabled={!!spec}
-            onChange={(event) => setStage(event.target.value)}
-          >
-            <option value="INPUT">Raw material or packaging</option>
-            <option value="BULK">
-              Bulk liquid or work in progress (litres)
-            </option>
-            <option value="FINISHED">Finished and saleable</option>
-          </select>
-        </label>
-        {stage === "FINISHED" && (
-          <label>
-            Pack size in millilitres
-            <input
-              name="packMl"
-              readOnly={!!spec}
-              type="number"
-              min={1}
-              max={50000}
-              required={stamps}
-              defaultValue={spec?.packMl ?? ""}
-            />
-          </label>
-        )}
-        {stage !== "INPUT" && (
-          <>
+      {!recipeOnly && (
+        <>
+          <div className="factory-fields">
             <label>
-              Minimum ABV %
-              <input
-                name="minAbv"
-                type="number"
-                step=".01"
-                min={0}
-                max={100}
-                required={stamps && stage === "FINISHED"}
-                defaultValue={
-                  spec?.minAbvBps != null ? spec.minAbvBps / 100 : ""
-                }
-              />
+              Manufacturing stage
+              <select
+                value={stage}
+                disabled={!!spec}
+                onChange={(event) => setStage(event.target.value)}
+              >
+                <option value="INPUT">Raw material or packaging</option>
+                <option value="BULK">
+                  Bulk liquid or work in progress (litres)
+                </option>
+                <option value="FINISHED">Finished and saleable</option>
+              </select>
             </label>
-            <label>
-              Maximum ABV %
+            {stage === "FINISHED" && (
+              <label>
+                Pack size in millilitres
+                <input
+                  name="packMl"
+                  readOnly={!!spec}
+                  type="number"
+                  min={1}
+                  max={50000}
+                  required={stamps}
+                  defaultValue={spec?.packMl ?? ""}
+                />
+              </label>
+            )}
+            {stage !== "INPUT" && (
+              <>
+                <label>
+                  Minimum ABV %
+                  <input
+                    name="minAbv"
+                    type="number"
+                    step=".01"
+                    min={0}
+                    max={100}
+                    required={stamps && stage === "FINISHED"}
+                    defaultValue={
+                      spec?.minAbvBps != null ? spec.minAbvBps / 100 : ""
+                    }
+                  />
+                </label>
+                <label>
+                  Maximum ABV %
+                  <input
+                    name="maxAbv"
+                    type="number"
+                    step=".01"
+                    min={0}
+                    max={100}
+                    required={stamps && stage === "FINISHED"}
+                    defaultValue={
+                      spec?.maxAbvBps != null ? spec.maxAbvBps / 100 : ""
+                    }
+                  />
+                </label>
+                <label>
+                  Product permit reference
+                  <input
+                    name="permitRef"
+                    minLength={2}
+                    maxLength={80}
+                    required={stamps && stage === "FINISHED"}
+                    defaultValue={spec?.permitRef ?? ""}
+                  />
+                </label>
+              </>
+            )}
+          </div>
+          {stage === "FINISHED" && (
+            <label className="factory-check">
               <input
-                name="maxAbv"
-                type="number"
-                step=".01"
-                min={0}
-                max={100}
-                required={stamps && stage === "FINISHED"}
-                defaultValue={
-                  spec?.maxAbvBps != null ? spec.maxAbvBps / 100 : ""
-                }
+                type="checkbox"
+                checked={stamps}
+                disabled={!!spec}
+                onChange={(event) => setStamps(event.target.checked)}
               />
+              Require one excise stamp for each released package
             </label>
-            <label>
-              Product permit reference
-              <input
-                name="permitRef"
-                minLength={2}
-                maxLength={80}
-                required={stamps && stage === "FINISHED"}
-                defaultValue={spec?.permitRef ?? ""}
-              />
-            </label>
-          </>
-        )}
-      </div>
-      {stage === "FINISHED" && (
-        <label className="factory-check">
-          <input
-            type="checkbox"
-            checked={stamps}
-            disabled={!!spec}
-            onChange={(event) => setStamps(event.target.checked)}
-          />
-          Require one excise stamp for each released package
-        </label>
+          )}
+        </>
       )}
       {stage !== "INPUT" && (
         <div className="form">
@@ -664,7 +697,9 @@ function SpecForm({
                   <ProductOptions
                     rows={options.specs.filter(
                       (row) =>
-                        row.productId !== productId && row.stage !== "FINISHED",
+                        row.productId !== productId &&
+                        row.stage !== "FINISHED" &&
+                        row.product.isActive,
                     )}
                   />
                 </select>
@@ -696,6 +731,7 @@ function SpecForm({
           <button
             type="button"
             className="secondary"
+            disabled={parts.length >= 60}
             onClick={() =>
               setParts((all) => [...all, { productId: "", perUnit: "" }])
             }

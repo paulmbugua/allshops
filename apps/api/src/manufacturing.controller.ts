@@ -16,7 +16,10 @@ import {
 import { Prisma, prisma } from "@allshops/database";
 import { z } from "zod";
 import { InventoryService } from "./inventory.service.js";
-import { RequirePermission } from "./permissions.decorator.js";
+import {
+  RequireAnyPermission,
+  RequirePermission,
+} from "./permissions.decorator.js";
 import { printPdfFile, printDate } from "./print-pdf.js";
 import type { RequestContext } from "./security.types.js";
 import { assertUuid, parseInput } from "./validation.js";
@@ -24,6 +27,7 @@ import { assertUuid, parseInput } from "./validation.js";
 const read = "manufacturing.read";
 const run = "manufacturing.run";
 const configure = "manufacturing.configure";
+const editRecipe = "manufacturing.recipe.edit";
 const quality = "manufacturing.quality";
 const uuid = z.string().uuid();
 const qty = z
@@ -238,7 +242,63 @@ export class ManufacturingController {
     @Body() body: unknown,
   ) {
     assertUuid(productId, "productId");
-    const { revision, ...input } = parseInput(specSchema, body);
+    return this.saveSpecification(req, productId, parseInput(specSchema, body));
+  }
+
+  @RequirePermission(read)
+  @RequireAnyPermission(configure, editRecipe)
+  @Patch("specs/:productId/recipe")
+  async updateRecipe(
+    @Req() req: RequestContext,
+    @Param("productId") productId: string,
+    @Body() body: unknown,
+  ) {
+    assertUuid(productId, "productId");
+    const input = parseInput(
+      specSchema.pick({ recipe: true, revision: true }).strict(),
+      body,
+    );
+    if (req.tenant!.branchId)
+      throw new ForbiddenException(
+        "Shared recipes require organization-wide manufacturing access.",
+      );
+    const prior = await prisma.manufacturingSpec.findFirst({
+      where: {
+        organizationId: req.tenant!.organizationId,
+        productId,
+        stage: { not: "INPUT" },
+      },
+    });
+    if (!prior)
+      throw new NotFoundException(
+        "Set up a production SKU before editing its recipe.",
+      );
+    if (prior.revision !== input.revision)
+      throw new ConflictException(
+        "This specification changed. Reload before saving.",
+      );
+    return this.saveSpecification(
+      req,
+      productId,
+      {
+        ...input,
+        stage: stage.parse(prior.stage),
+        packMl: prior.packMl ?? undefined,
+        minAbvBps: prior.minAbvBps ?? undefined,
+        maxAbvBps: prior.maxAbvBps ?? undefined,
+        stampRequired: prior.stampRequired,
+        permitRef: prior.permitRef ?? undefined,
+      },
+      "RECIPE_SAVED",
+    );
+  }
+
+  private saveSpecification(
+    req: RequestContext,
+    productId: string,
+    { revision, ...input }: z.infer<typeof specSchema>,
+    action = "SPEC_SAVED",
+  ) {
     if (req.tenant!.branchId)
       throw new ForbiddenException(
         "Recipe and SKU setup requires organization-wide manufacturing access.",
@@ -384,7 +444,7 @@ export class ManufacturingController {
         create: { ...data, productId, organizationId },
         update: { ...data, revision: { increment: 1 } },
       });
-      await this.audit(tx, req, "SPEC_SAVED", "Product", productId);
+      await this.audit(tx, req, action, "Product", productId);
       return saved;
     });
   }
@@ -808,6 +868,7 @@ export class ManufacturingController {
         );
       }
       if (
+        batch.createdBy === req.user!.id ||
         batch.processedBy === req.user!.id ||
         (await tx.manufacturingBatchEvent.findFirst({
           where: {

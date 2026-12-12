@@ -58,7 +58,11 @@ try {
   const operatorRole = roles.body.find(
     (row: { code: string }) => row.code === "INVENTORY_MANAGER",
   ).id;
-  const invite = async (branchId: string, roleId: string, name: string) => {
+  const invite = async (
+    branchId: string | null,
+    roleId: string,
+    name: string,
+  ) => {
     const invited = await http
       .post(`${base}/users`)
       .set(login(owner))
@@ -77,6 +81,14 @@ try {
   };
   const operator = await invite(branchId, operatorRole, "Operator");
   const depotOperator = await invite(distribution, operatorRole, "Depot");
+  const engineerRole = roles.body.find(
+    (row: { code: string }) => row.code === "PRODUCTION_ENGINEER",
+  ).id;
+  const reviewerRole = roles.body.find(
+    (row: { code: string }) => row.code === "QUALITY_REVIEWER",
+  ).id;
+  const engineer = await invite(null, engineerRole, "Engineer");
+  const reviewer = await invite(branchId, reviewerRole, "Reviewer");
   const unit = await prisma.unit.findFirstOrThrow({
     where: { organizationId },
   });
@@ -120,10 +132,32 @@ try {
         stage: "BULK",
         minAbvBps: 3950,
         maxAbvBps: 4050,
-        recipe: [{ productId: spirit, perUnit: "1" }],
+        recipe: [{ productId: spirit, perUnit: "0.8" }],
       })
     ).status,
     200,
+  );
+  const updatedRecipe = (token: string, data: object) =>
+    http.patch(`${f}/specs/${liquid}/recipe`).set(login(token)).send(data);
+  const ratio = { revision: 0, recipe: [{ productId: spirit, perUnit: "1" }] };
+  assert.equal((await updatedRecipe(reviewer, ratio)).status, 403);
+  assert.equal(
+    (await updatedRecipe(engineer, { ...ratio, minAbvBps: 0 })).status,
+    400,
+  );
+  const recipeSaved = await updatedRecipe(engineer, ratio);
+  assert.equal(recipeSaved.status, 200, JSON.stringify(recipeSaved.body));
+  assert.equal(recipeSaved.body.minAbvBps, 3950);
+  assert.equal(recipeSaved.body.revision, 1);
+  assert.equal((await updatedRecipe(engineer, ratio)).status, 409);
+  assert.equal(
+    (
+      await http
+        .patch(`${f}/specs/${liquid}`)
+        .set(login(engineer))
+        .send({ ...ratio })
+    ).status,
+    403,
   );
   const changedUnit = await http
     .patch(`${base}/products/${liquid}`)
@@ -200,7 +234,7 @@ try {
     "Sample Supplier",
   );
   const create = async (productId: string, code: string, planned: string) => {
-    const created = await http.post(`${f}/batches`).set(login(operator)).send({
+    const created = await http.post(`${f}/batches`).set(login(engineer)).send({
       productId,
       code,
       planned,
@@ -210,9 +244,32 @@ try {
     assert.equal(created.status, 201, JSON.stringify(created.body));
     return created.body.id as string;
   };
-  const action = (id: string, step: string, data: object, token = operator) =>
+  const action = (id: string, step: string, data: object, token = engineer) =>
     http.post(`${f}/batches/${id}/${step}`).set(login(token)).send(data);
   const bulk = await create(liquid, "BULK-001", "20");
+  const laterRevision = await updatedRecipe(engineer, {
+    revision: 1,
+    recipe: [{ productId: spirit, perUnit: "0.9" }],
+  });
+  assert.equal(laterRevision.status, 200, JSON.stringify(laterRevision.body));
+  const plannedBatch = await http.get(`${f}/batches/${bulk}`).set(login(engineer));
+  assert.equal(plannedBatch.body.snapshot.revision, 1);
+  assert.equal(plannedBatch.body.snapshot.recipe[0].perUnit, "1");
+  assert.equal(
+    (await http.post(`${f}/batches`).set(login(reviewer)).send({})).status,
+    403,
+  );
+  assert.equal(
+    (
+      await action(
+        bulk,
+        "start",
+        { materials: [{ lotId: ingredient.id, quantity: "20" }] },
+        reviewer,
+      )
+    ).status,
+    403,
+  );
   assert.equal(
     (
       await action(bulk, "start", {
@@ -246,7 +303,7 @@ try {
     qualityRef: "LAB-REF-001",
   };
   assert.equal((await action(bulk, "review", quality)).status, 403);
-  assert.equal((await action(bulk, "review", quality, owner)).status, 201);
+  assert.equal((await action(bulk, "review", quality, reviewer)).status, 201);
   const bulkLot = await lotFor(liquid);
   const finished = await create(packaged, "FILL-001", "64");
   assert.equal(
@@ -296,7 +353,7 @@ try {
           stampsDamaged: 2,
           activationRef: "EGMS-0001",
         },
-        owner,
+        reviewer,
       )
     ).status,
     201,
