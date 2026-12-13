@@ -15,7 +15,7 @@ import {
 import { Prisma, prisma } from "@allshops/database";
 import { z } from "zod";
 import { currentStaff, nairobiDay } from "./hr-workforce.js";
-import { RequirePermission } from "./permissions.decorator.js";
+import { RequireAnyPermission, RequirePermission } from "./permissions.decorator.js";
 import { printPdfFile } from "./print-pdf.js";
 import type { RequestContext } from "./security.types.js";
 import { assertUuid, parseInput } from "./validation.js";
@@ -410,7 +410,7 @@ export class HrCasesController {
     });
   }
 
-  @RequirePermission("organization.read")
+  @RequireAnyPermission("organization.read", "employee.self_service")
   @Get("my-documents")
   @Header("Cache-Control", "private, no-store")
   myDocs(@Req() req: RequestContext) {
@@ -426,7 +426,7 @@ export class HrCasesController {
     });
   }
 
-  @RequirePermission("organization.read")
+  @RequireAnyPermission("organization.read", "employee.self_service")
   @Get("my-documents/:id/certificate.pdf")
   @Header("Cache-Control", "private, no-store")
   async employeeCertificate(

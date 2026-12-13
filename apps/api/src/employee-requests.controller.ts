@@ -15,7 +15,7 @@ import {
 } from "@nestjs/common";
 import { Prisma, prisma } from "@allshops/database";
 import { z } from "zod";
-import { RequirePermission } from "./permissions.decorator.js";
+import { RequireAnyPermission, RequirePermission } from "./permissions.decorator.js";
 import type { RequestContext } from "./security.types.js";
 import { assertUuid, parseInput } from "./validation.js";
 
@@ -169,7 +169,7 @@ export class EmployeeRequestsController {
     return branch;
   }
 
-  @RequirePermission("organization.read")
+  @RequireAnyPermission("organization.read", "employee.self_service")
   @Get("my")
   @Header("Cache-Control", "private, no-store")
   async mine(@Req() req: RequestContext) {
@@ -245,7 +245,7 @@ export class EmployeeRequestsController {
     };
   }
 
-  @RequirePermission("organization.read")
+  @RequireAnyPermission("organization.read", "employee.self_service")
   @Post("my")
   create(@Req() req: RequestContext, @Body() body: unknown) {
     const input = parseInput(
@@ -324,7 +324,7 @@ export class EmployeeRequestsController {
     });
   }
 
-  @RequirePermission("organization.read")
+  @RequireAnyPermission("organization.read", "employee.self_service")
   @Get("my/:requestId")
   @Header("Cache-Control", "private, no-store")
   detail(@Req() req: RequestContext, @Param("requestId") id: string) {
@@ -354,7 +354,7 @@ export class EmployeeRequestsController {
     return row;
   }
 
-  @RequirePermission("organization.read")
+  @RequireAnyPermission("organization.read", "employee.self_service")
   @Post("my/:requestId/respond")
   respond(
     @Req() req: RequestContext,

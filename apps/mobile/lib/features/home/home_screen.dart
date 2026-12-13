@@ -21,6 +21,7 @@ import '../reconciliation/reconciliation_screen.dart';
 import '../subscription/subscription_screen.dart';
 import '../staff_portal/staff_portal.dart';
 import '../staff_portal/employee_services_screen.dart';
+import '../staff_portal/hr_documents_screen.dart';
 import '../support/support_screen.dart';
 import '../users/users_screen.dart';
 
@@ -158,6 +159,9 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
 
   @override
   Widget build(BuildContext context) {
+    if (widget.membership.role == 'LABOURER') {
+      return _LabourerHome(membership: widget.membership, onLogout: _logout);
+    }
     final canUsePos = widget.membership.hasAllPermissions(const [
       'catalogue.read',
       'sale.create',
@@ -236,6 +240,79 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
         (_) => false,
       );
     }
+  }
+}
+
+class _LabourerHome extends StatelessWidget {
+  const _LabourerHome({required this.membership, required this.onLogout});
+
+  final Membership membership;
+  final VoidCallback onLogout;
+
+  @override
+  Widget build(BuildContext context) {
+    final organizationId = membership.organizationId;
+    final shortcuts = [
+      (
+        Icons.event_available_outlined,
+        tr(context, 'Employee services', 'Huduma za wafanyakazi'),
+        EmployeeServicesScreen(organizationId: organizationId),
+      ),
+      (
+        Icons.payments_outlined,
+        tr(context, 'My payslips', 'Hati zangu za mshahara'),
+        MyPayslipsScreen(organizationId: organizationId),
+      ),
+      (
+        Icons.description_outlined,
+        tr(context, 'My HR documents', 'Nyaraka zangu za ajira'),
+        HrDocumentsScreen(organizationId: organizationId),
+      ),
+      (
+        Icons.school_outlined,
+        tr(context, 'My training', 'Mafunzo yangu'),
+        MyTrainingScreen(organizationId: organizationId),
+      ),
+    ];
+    return Scaffold(
+      appBar: AppBar(
+        title: Text(tr(context, 'My work', 'Kazi yangu')),
+        actions: [
+          IconButton(
+            onPressed: onLogout,
+            tooltip: tr(context, 'Sign out', 'Ondoka'),
+            icon: const Icon(Icons.logout_rounded),
+          ),
+        ],
+      ),
+      body: ListView(
+        padding: const EdgeInsets.all(20),
+        children: [
+          Text(
+            membership.organizationName,
+            style: Theme.of(context).textTheme.headlineSmall,
+          ),
+          Text(
+            [
+              if (membership.branchName != null) membership.branchName!,
+              membership.employeeNumber,
+            ].join(' • '),
+          ),
+          const SizedBox(height: 18),
+          for (final (icon, label, screen) in shortcuts)
+            Card(
+              child: ListTile(
+                leading: Icon(icon),
+                title: Text(label),
+                trailing: const Icon(Icons.chevron_right_rounded),
+                onTap: () => Navigator.of(
+                  context,
+                ).push<void>(MaterialPageRoute(builder: (_) => screen)),
+              ),
+            ),
+        ],
+      ),
+    );
   }
 }
 

@@ -53,8 +53,8 @@ export default function NewStaffPage() {
           roleRows.filter((role) => !["OWNER", "ADMIN"].includes(role.code)),
         );
         setRoleId(
-          roleRows.find((role) => role.code === "CASHIER")?.id ??
-            roleRows[0]?.id ??
+          roleRows.find((role) => role.code === "LABOURER")?.id ??
+            roleRows.find((role) => role.code === "CASHIER")?.id ??
             "",
         );
         setCanInvite(true);
@@ -68,6 +68,8 @@ export default function NewStaffPage() {
       let userId: string | undefined;
       let invitationMessage = "";
       if (createAccess && canInvite) {
+        if (selectedRole?.code === "LABOURER" && !branchId)
+          throw new Error("Choose the labourer's assigned branch.");
         if (!form.email)
           throw new Error(
             "An email address is required for staff login access.",

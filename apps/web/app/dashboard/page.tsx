@@ -37,6 +37,10 @@ export default function DashboardPage() {
         const active = current.memberships.find(
           (item) => item.organizationId === organizationId,
         );
+        if (active?.role === "LABOURER") {
+          window.location.replace("/employee-services");
+          return;
+        }
         const branches = await api<Branch[]>(
           `/organizations/${organizationId}/branches`,
         );

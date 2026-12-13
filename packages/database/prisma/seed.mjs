@@ -71,6 +71,7 @@ const planDefinitions = [
 
 const permissions = [
   ["organization.read", "View organization details"],
+  ["employee.self_service", "Use your own employee portal"],
   ["organization.update", "Update organization details"],
   ["branch.read", "View branches"],
   ["branch.create", "Create branches"],
@@ -378,6 +379,7 @@ const rolePermissions = {
     "payroll.manage",
   ],
   MANAGER: [
+    "employee.self_service",
     ...readOnly,
     "branch.create",
     "branch.update",
@@ -399,6 +401,7 @@ const rolePermissions = {
     ...etimsManagement,
   ],
   BRANCH_MANAGER: [
+    "employee.self_service",
     ...readOnly,
     "branch.update",
     "user.invite",
@@ -513,6 +516,7 @@ const rolePermissions = {
     "appointment.checkout",
   ],
   CASHIER: cashierOperations,
+  LABOURER: ["employee.self_service"],
   SERVICE_STAFF: [
     ...readOnly,
     "staff.read",
@@ -560,6 +564,7 @@ const roleNames = {
   PRODUCTION_ENGINEER: "Production Engineer",
   QUALITY_REVIEWER: "Quality Reviewer",
   ACCOUNTANT: "Accountant",
+  LABOURER: "Labourer",
   SERVICE_STAFF: "Service Staff",
   AUDITOR: "Auditor",
 };

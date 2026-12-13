@@ -35,6 +35,7 @@ const branchRoles = new Set([
   "POS_SUPERVISOR",
   "CASHIER",
   "SERVICE_STAFF",
+  "LABOURER",
 ]);
 const organizationRoles = new Set(["HR_MANAGER", "PRODUCTION_ENGINEER"]);
 const roleGuidance: Record<string, string> = {
@@ -54,6 +55,7 @@ const roleGuidance: Record<string, string> = {
     "Review and release batches, manage excise stamps, and handle recalls.",
   ACCOUNTANT:
     "Financial records, balances, costs and reports without POS control.",
+  LABOURER: "Own leave requests, payslips, HR documents and assigned training.",
   SERVICE_STAFF: "Assigned appointments and own commissions.",
   AUDITOR: "Read-only operational, financial and audit visibility.",
 };

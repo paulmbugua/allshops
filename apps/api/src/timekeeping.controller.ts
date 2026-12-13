@@ -24,7 +24,7 @@ import {
   workforceSnapshot,
 } from "./hr-workforce.js";
 import { payPeriod } from "./kenya-payroll.js";
-import { RequirePermission } from "./permissions.decorator.js";
+import { RequireAnyPermission, RequirePermission } from "./permissions.decorator.js";
 import { Public } from "./public.decorator.js";
 import { printPdfFile } from "./print-pdf.js";
 import type { RequestContext } from "./security.types.js";
@@ -859,7 +859,7 @@ export class TimekeepingController {
     );
   }
 
-  @RequirePermission("organization.read")
+  @RequireAnyPermission("organization.read", "employee.self_service")
   @Get("organizations/:organizationId/my-timekeeping/register.pdf")
   @Header("Cache-Control", "private, no-store")
   async myRegister(@Req() req: RequestContext, @Query("month") value: string) {

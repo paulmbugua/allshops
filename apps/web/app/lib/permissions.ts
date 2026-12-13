@@ -53,14 +53,9 @@ const routePermissions: Array<[string, string[]]> = [
   ["/staff/new", ["staff.create"]],
   ["/staff", ["staff.read"]],
   ["/payroll", ["payroll.read"]],
-  ["/my-payslips", ["organization.read"]],
-  ["/employee-services", ["organization.read"]],
-  ["/discipline", ["organization.read"]],
   ["/manufacturing", ["manufacturing.read"]],
   ["/workforce", ["hr.clock.read"]],
   ["/hr-cases", ["hr.cases.manage"]],
-  ["/my-hr-documents", ["organization.read"]],
-  ["/learning", ["organization.read"]],
   ["/sales", ["sale.read"]],
   ["/restaurant", ["sale.read"]],
   ["/pos/sync", ["sync.read"]],
@@ -68,6 +63,16 @@ const routePermissions: Array<[string, string[]]> = [
   ["/pos", ["catalogue.read", "sale.create", "payment.record"]],
   ["/dashboard", ["organization.read"]],
 ];
+
+export function isEmployeePortalPath(pathname: string): boolean {
+  return [
+    "/my-payslips",
+    "/employee-services",
+    "/discipline",
+    "/my-hr-documents",
+    "/learning",
+  ].some((path) => pathname === path || pathname.startsWith(path + "/"));
+}
 
 export function permissionsForPath(pathname: string): string[] {
   return (

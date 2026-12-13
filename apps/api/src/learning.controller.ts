@@ -301,7 +301,7 @@ export class LearningController {
     });
   }
 
-  @RequirePermission("organization.read")
+  @RequireAnyPermission("organization.read", "employee.self_service")
   @Get("my")
   @Header("Cache-Control", "private, no-store")
   async mine(@Req() req: RequestContext) {
@@ -336,7 +336,7 @@ export class LearningController {
     }));
   }
 
-  @RequirePermission("organization.read")
+  @RequireAnyPermission("organization.read", "employee.self_service")
   @Get("my/:assignmentId")
   @Header("Cache-Control", "private, no-store")
   async detail(
@@ -365,7 +365,7 @@ export class LearningController {
     };
   }
 
-  @RequirePermission("organization.read")
+  @RequireAnyPermission("organization.read", "employee.self_service")
   @Post("my/:assignmentId/read")
   read(
     @Req() req: RequestContext,
@@ -397,7 +397,7 @@ export class LearningController {
     });
   }
 
-  @RequirePermission("organization.read")
+  @RequireAnyPermission("organization.read", "employee.self_service")
   @Post("my/:assignmentId/attempts")
   attempt(
     @Req() req: RequestContext,

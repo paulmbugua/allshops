@@ -598,13 +598,18 @@ export class UsersService {
     if (["HR_MANAGER", "PRODUCTION_ENGINEER"].includes(roleCode) && branchId) {
       throw new ForbiddenException({
         code: "ORGANIZATION_SCOPE_REQUIRED",
-        message: "Choose All branches when assigning this organization-wide role.",
+        message:
+          "Choose All branches when assigning this organization-wide role.",
       });
     }
     if (
-      ["BRANCH_MANAGER", "POS_SUPERVISOR", "CASHIER", "SERVICE_STAFF"].includes(
-        roleCode,
-      ) &&
+      [
+        "BRANCH_MANAGER",
+        "POS_SUPERVISOR",
+        "CASHIER",
+        "SERVICE_STAFF",
+        "LABOURER",
+      ].includes(roleCode) &&
       !branchId
     ) {
       throw new ForbiddenException({

@@ -13,6 +13,7 @@ import {
   hasAllPermissions,
   hasAnyPermission,
   permissionsForPath,
+  isEmployeePortalPath,
 } from "../lib/permissions";
 import { OfflineStatus } from "./offline-status";
 import { PermissionProvider } from "./permission-context";
@@ -41,6 +42,7 @@ export function AppShell({
         setMembership(
           user.memberships.find((row) => row.organizationId === organizationId),
         );
+        if (!user.memberships.some((row) => row.organizationId === organizationId && row.permissions.includes("organization.read"))) return null;
         return api<{
           idleTimeoutMinutes: number;
           businessType: string;
@@ -49,6 +51,7 @@ export function AppShell({
         }>(`/organizations/${organizationId}`);
       })
       .then((organization) => {
+        if (!organization) return;
         setIdleTimeoutMinutes(organization.idleTimeoutMinutes);
         setRestaurant(organization.businessType === "RESTAURANT_CAFE");
         setManufacturing(["FACTORY", "BAKERY"].includes(organization.businessType));
@@ -62,7 +65,10 @@ export function AppShell({
     hasAllPermissions(membership, ...permissions);
   const any = (...permissions: string[]) =>
     hasAnyPermission(membership, ...permissions);
-  const routeAllowed = pathname.startsWith("/reconciliation")
+  const employeePortal = any("organization.read", "employee.self_service");
+  const routeAllowed = isEmployeePortalPath(pathname)
+    ? employeePortal
+    : pathname.startsWith("/reconciliation")
     ? any("reconciliation.submit", "reconciliation.read_all")
     : pathname.startsWith("/register-shifts")
       ? any("shift.read", "shift.open", "shift.close")
@@ -113,12 +119,12 @@ export function AppShell({
       }
     >
       <aside>
-        <Link className="brand" href="/dashboard">
+        <Link className="brand" href={membership?.role === "LABOURER" ? "/employee-services" : "/dashboard"}>
           <span>AllShops</span>
           <small>POS + ERP</small>
         </Link>
         <nav>
-          {can("organization.read") && (
+          {can("organization.read") && membership?.role !== "LABOURER" && (
             <Link href="/dashboard">{t("Dashboard")}</Link>
           )}
           {any("sale.create", "sale.read", "sync.read") && (
@@ -156,11 +162,12 @@ export function AppShell({
           )}
           {can("staff.read") && <Link href="/staff">{t("Staff")}</Link>}
           {can("payroll.read") && <Link href="/payroll">Payroll</Link>}
-          {can("organization.read") && <Link href="/my-payslips">My payslips</Link>}
-          {can("organization.read") && <Link href="/employee-services">Employee services</Link>}
+          {employeePortal && <Link href="/my-payslips">My payslips</Link>}
+          {employeePortal && <Link href="/employee-services">Employee services</Link>}
           {can("hr.clock.read") && <Link href="/workforce">Time and attendance</Link>}
           {can("hr.cases.manage") && <Link href="/hr-cases">HR cases</Link>}
-          {can("organization.read") && <Link href="/learning">Learning</Link>}
+          {membership?.role === "LABOURER" && <Link href="/my-hr-documents">My HR documents</Link>}
+          {employeePortal && <Link href="/learning">Learning</Link>}
           {can("commission.read") && (
             <Link href="/commissions">{t("Commissions")}</Link>
           )}

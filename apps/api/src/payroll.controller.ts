@@ -23,7 +23,7 @@ import {
   payPeriod,
   type KenyaPayrollCalculation,
 } from "./kenya-payroll.js";
-import { RequirePermission } from "./permissions.decorator.js";
+import { RequireAnyPermission, RequirePermission } from "./permissions.decorator.js";
 import {
   printDate,
   printMoney,
@@ -868,7 +868,7 @@ export class PayrollController {
     );
   }
 
-  @RequirePermission("organization.read")
+  @RequireAnyPermission("organization.read", "employee.self_service")
   @Get("my-payslips")
   @Header("Cache-Control", "private, no-store")
   async myPayslips(@Req() req: RequestContext) {
@@ -885,7 +885,7 @@ export class PayrollController {
     });
   }
 
-  @RequirePermission("organization.read")
+  @RequireAnyPermission("organization.read", "employee.self_service")
   @Get("my-payslips/print.pdf")
   @Header("Cache-Control", "private, no-store")
   async myPayslipsPdf(@Req() req: RequestContext, @Query() query: unknown) {

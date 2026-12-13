@@ -19,7 +19,7 @@ import { FileInterceptor } from "@nestjs/platform-express";
 import { Prisma, prisma } from "@allshops/database";
 import { z } from "zod";
 import { MailService } from "./mail.service.js";
-import { RequirePermission } from "./permissions.decorator.js";
+import { RequireAnyPermission } from "./permissions.decorator.js";
 import { printDate, printPdfFile } from "./print-pdf.js";
 import type { RequestContext } from "./security.types.js";
 import { assertUuid, parseInput } from "./validation.js";
@@ -54,7 +54,7 @@ const entrySelect = {
 } as const;
 type Upload = { buffer: Buffer; originalname: string };
 
-@RequirePermission("organization.read")
+@RequireAnyPermission("organization.read", "employee.self_service")
 @Controller("organizations/:organizationId/discipline")
 export class DisciplineController {
   constructor(private readonly mail: MailService) {}

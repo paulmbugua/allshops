@@ -83,7 +83,13 @@ export default function LoginPage() {
           "sale.create",
           "payment.record",
         ].every((permission) => membership.permissions.includes(permission));
-        window.location.assign(cashierReady ? "/pos" : "/dashboard");
+        window.location.assign(
+          membership?.role === "LABOURER"
+            ? "/employee-services"
+            : cashierReady
+              ? "/pos"
+              : "/dashboard",
+        );
       } else window.location.assign("/onboarding");
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : "Unable to sign in.");
