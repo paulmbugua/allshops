@@ -10,6 +10,7 @@ import 'core/app_logger.dart';
 import 'core/offline_store.dart';
 import 'core/theme.dart';
 import 'features/auth/welcome_screen.dart';
+import 'features/auth/login_screen.dart';
 import 'features/home/home_screen.dart';
 import 'features/auth/account_link_screens.dart';
 import 'core/models.dart';
@@ -135,6 +136,23 @@ class _AllShopsAppState extends State<AllShopsApp> {
   }
 
   void _openAccountLink(Uri uri) {
+    if ((uri.scheme == 'https' &&
+            uri.host == 'allshopspos.com' &&
+            uri.path == '/staff-sign-in') ||
+        (uri.scheme == 'allshops' &&
+            uri.host == 'account' &&
+            uri.path == '/sign-in')) {
+      final id = uri.queryParameters['organization'];
+      if (id != null &&
+          RegExp(
+            r'^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$',
+            caseSensitive: false,
+          ).hasMatch(id)) {
+        _pushAccountScreen(LoginScreen(staffOrganizationId: id));
+      }
+      return;
+    }
+
     final token = uri.queryParameters['token'];
     if (token == null || token.isEmpty) return;
     Widget? screen;
@@ -145,12 +163,20 @@ class _AllShopsAppState extends State<AllShopsApp> {
     } else if (uri.path.endsWith('/reset-password')) {
       screen = MobileResetPasswordScreen(token: token);
     }
-    if (screen == null) return;
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      rootNavigatorKey.currentState?.push(
-        MaterialPageRoute(builder: (_) => screen!),
-      );
-    });
+    if (screen != null) _pushAccountScreen(screen);
+  }
+
+  void _pushAccountScreen(Widget screen) {
+    final navigator = rootNavigatorKey.currentState;
+    if (navigator != null) {
+      navigator.push(MaterialPageRoute(builder: (_) => screen));
+    } else {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        rootNavigatorKey.currentState?.push(
+          MaterialPageRoute(builder: (_) => screen),
+        );
+      });
+    }
   }
 
   @override
@@ -203,10 +229,16 @@ class SessionGate extends ConsumerStatefulWidget {
 enum _SessionRestoreStatus { authenticated, anonymous, unavailable }
 
 class _SessionRestoreResult {
-  const _SessionRestoreResult(this.status, {this.user, this.timedOut = false});
+  const _SessionRestoreResult(
+    this.status, {
+    this.user,
+    this.organizationId,
+    this.timedOut = false,
+  });
 
   final _SessionRestoreStatus status;
   final CurrentUser? user;
+  final String? organizationId;
   final bool timedOut;
 }
 
@@ -238,6 +270,7 @@ class _SessionGateState extends ConsumerState<SessionGate> {
       return _SessionRestoreResult(
         _SessionRestoreStatus.authenticated,
         user: user,
+        organizationId: await ref.read(apiProvider).rememberedOrganization(),
       );
     } on TimeoutException catch (error, stackTrace) {
       AppLogger.startup('session_restore_deadline_exceeded');
@@ -307,10 +340,20 @@ class _SessionGateState extends ConsumerState<SessionGate> {
               : null,
         );
       }
+      final membership =
+          user.memberships
+              .where(
+                (member) => member.organizationId == result?.organizationId,
+              )
+              .firstOrNull ??
+          user.memberships.first;
       if (user.mustChangePassword) {
-        return TemporaryPasswordScreen(user: user);
+        return TemporaryPasswordScreen(
+          user: user,
+          organizationId: membership.organizationId,
+        );
       }
-      return HomeScreen(user: user, membership: user.memberships.first);
+      return HomeScreen(user: user, membership: membership);
     },
   );
 }

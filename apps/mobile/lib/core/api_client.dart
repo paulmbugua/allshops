@@ -242,6 +242,12 @@ class ApiClient {
     }
   }
 
+  Future<String?> rememberedOrganization() =>
+      _readSecure('allshops_staff_organization');
+
+  Future<void> rememberOrganization(String organizationId) =>
+      _writeSecure('allshops_staff_organization', organizationId);
+
   Future<Map<String, dynamic>> login(
     String identifier,
     String password, {
@@ -259,7 +265,7 @@ class ApiClient {
           if (organizationId != null)
             'organizationId': organizationId
           else
-            'companyCode': companyCode!.trim(),
+            'companyCode': companyCode,
         },
         'password': password,
       },
@@ -308,6 +314,7 @@ class ApiClient {
       /* Local logout must still clear the session. */
     }
     final displayLanguage = await _readSecure('allshops_display_language');
+    final organization = await rememberedOrganization();
     _volatileStorage.clear();
     try {
       await _storage.deleteAll().timeout(_secureStorageDeadline);
@@ -319,6 +326,9 @@ class ApiClient {
     }
     if (displayLanguage != null) {
       await _writeSecure('allshops_display_language', displayLanguage);
+    }
+    if (organization != null) {
+      await rememberOrganization(organization);
     }
     AppLogger.info('auth', 'logout_completed');
   }

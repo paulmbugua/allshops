@@ -7,7 +7,8 @@ type InvitationMail = {
   organizationName: string;
   roleName: string;
   employeeNumber: string;
-  companyCode: string;
+  organizationId: string;
+  staffCompanyCode: number;
   branchName?: string | null;
   invitationToken: string;
   temporaryPassword: string;
@@ -117,6 +118,10 @@ export class MailService {
         ? "mobile/staff-activation"
         : "staff-activation";
     const invitationUrl = `${appUrl}/${invitationPath}?token=${encodeURIComponent(input.invitationToken)}`;
+    const staffSignInUrl =
+      appUrl +
+      "/staff-sign-in?organization=" +
+      encodeURIComponent(input.organizationId);
     const branch = input.branchName ? ` at ${input.branchName}` : "";
     const primary = input.primaryColor ?? "#172C2B";
     const accent = input.accentColor ?? "#FFCF5C";
@@ -145,10 +150,11 @@ export class MailService {
         "",
         `${input.organizationName} has created an AllShops account for you as ${input.roleName}${branch}.`,
         `Employee number: ${input.employeeNumber}`,
-        `Company code: ${input.companyCode}`,
+        "Company code: " + input.staffCompanyCode,
         `Temporary password: ${input.temporaryPassword}`,
         `Activate your account here: ${invitationUrl}`,
-        "After activation, use your company code, employee number and temporary password to sign in. You will then choose a private password.",
+        "After activation, sign in with your employee number and temporary password. You will then choose a private password.",
+        "Keep your staff sign-in link: " + staffSignInUrl,
         `This secure link expires ${input.expiresAt.toISOString()}.`,
         "",
         "If you were not expecting this invitation, you can ignore this email.",
@@ -158,9 +164,10 @@ export class MailService {
           ${logo}<p style="color:${primary};font-weight:700">ALLSHOPS TEAM ACCESS</p>
           <h1 style="margin:8px 0">Welcome, ${escapeHtml(input.recipientName)}</h1>
           <p>${escapeHtml(input.organizationName)} has created an account for you as <strong>${escapeHtml(input.roleName)}</strong>${escapeHtml(branch)}.</p>
-          <p style="padding:12px 14px;border-radius:10px;background:white"><strong>Employee number:</strong> ${escapeHtml(input.employeeNumber)}<br><strong>Company code:</strong> ${escapeHtml(input.companyCode)}<br><strong>Temporary password:</strong> <code style="font-size:16px">${escapeHtml(input.temporaryPassword)}</code></p>
+          <p style="padding:12px 14px;border-radius:10px;background:white"><strong>Employee number:</strong> ${escapeHtml(input.employeeNumber)}<br><strong>Company code:</strong> ${input.staffCompanyCode}<br><strong>Temporary password:</strong> <code style="font-size:16px">${escapeHtml(input.temporaryPassword)}</code></p>
           <p style="margin:28px 0"><a href="${escapeHtml(invitationUrl)}" style="padding:14px 20px;border-radius:10px;background:${primary};color:white;text-decoration:none;font-weight:700">Activate my account</a></p>
-          <p>After activation, sign in with the temporary password. AllShops will require you to replace it before opening the workspace.</p>
+          <p>After activation, sign in with your employee number and temporary password. AllShops will ask you to choose a private password.</p>
+          <p><a href="${escapeHtml(staffSignInUrl)}">Staff sign-in link</a> &middot; Save this link for future use.</p>
           <p style="font-size:13px;color:#60766f">This one-time link expires ${escapeHtml(input.expiresAt.toLocaleString("en-KE"))}. Never share the link or temporary password.</p>
         </div>
       </div>`,

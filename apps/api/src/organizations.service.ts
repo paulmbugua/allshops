@@ -140,6 +140,7 @@ export class OrganizationsService {
         idleTimeoutMinutes: true,
         employeePrefix: true,
         employeeLoginCode: true,
+        staffCompanyCode: true,
         currency: true,
         timezone: true,
         status: true,

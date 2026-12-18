@@ -191,7 +191,7 @@ export class UsersService {
       where: { id: tenant.organizationId },
       select: {
         name: true,
-        employeeLoginCode: true,
+        staffCompanyCode: true,
         logoUrl: true,
         brandPrimaryColor: true,
         brandAccentColor: true,
@@ -212,7 +212,8 @@ export class UsersService {
           organizationName: organization.name,
           roleName: role.name,
           employeeNumber: result.employeeNumber,
-          companyCode: organization.employeeLoginCode,
+          organizationId: tenant.organizationId,
+          staffCompanyCode: organization.staffCompanyCode,
           branchName: branch?.name,
           invitationToken,
           temporaryPassword: credentials.temporaryPassword,
@@ -367,7 +368,7 @@ export class UsersService {
         organization: {
           select: {
             name: true,
-            employeeLoginCode: true,
+            staffCompanyCode: true,
             logoUrl: true,
             brandPrimaryColor: true,
             brandAccentColor: true,
@@ -435,7 +436,8 @@ export class UsersService {
           organizationName: membership.organization.name,
           roleName: membership.role.name,
           employeeNumber: membership.employeeNumber,
-          companyCode: membership.organization.employeeLoginCode,
+          organizationId: tenant.organizationId,
+          staffCompanyCode: membership.organization.staffCompanyCode,
           branchName: membership.branch?.name,
           invitationToken,
           temporaryPassword: credentials.temporaryPassword,

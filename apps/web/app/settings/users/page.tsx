@@ -1,4 +1,5 @@
 "use client";
+import Link from "next/link";
 import { useEffect, useState, type FormEvent } from "react";
 import { AppShell } from "../../components/app-shell";
 import { api, selectedOrganization, type CurrentUser } from "../../lib/api";
@@ -65,7 +66,8 @@ export default function UserSettingsPage() {
   const [branches, setBranches] = useState<Branch[]>([]);
   const [permissions, setPermissions] = useState<string[]>([]);
   const [message, setMessage] = useState("");
-  const [companyCode, setCompanyCode] = useState("");
+  const [staffCompanyCode, setStaffCompanyCode] = useState<number>();
+  const [staffLinkCopied, setStaffLinkCopied] = useState(false);
   const [inviteProfile, setInviteProfile] = useState<Staff>();
   const organizationId = selectedOrganization();
   useEffect(() => {
@@ -83,19 +85,17 @@ export default function UserSettingsPage() {
           api<Role[]>(`/organizations/${organizationId}/roles`),
           api<Branch[]>(`/organizations/${organizationId}/branches`),
           api<CurrentUser>("/auth/me"),
-          api<{ employeeLoginCode: string }>(
-            `/organizations/${organizationId}`,
-          ),
+          api<{ staffCompanyCode: number }>("/organizations/" + organizationId),
         ],
       );
       const membership = me.memberships.find(
         (item) => item.organizationId === organizationId,
       );
+      setStaffCompanyCode(company.staffCompanyCode);
       setMembers(memberRows);
       setRoles(roleRows);
       setBranches(branchRows);
       setPermissions(membership?.permissions ?? []);
-      setCompanyCode(company.employeeLoginCode);
       const staffId = new URLSearchParams(window.location.search).get("staff");
       if (
         staffId &&
@@ -238,10 +238,29 @@ export default function UserSettingsPage() {
       <section className="card">
         <span className="eyebrow">Least-privilege access</span>
         <h2>Role allocation</h2>
-        {companyCode && (
-          <p>
-            Company sign-in code <strong>{companyCode}</strong>
-          </p>
+        {staffCompanyCode && <p>Company sign-in code <strong>{staffCompanyCode}</strong></p>}
+        {organizationId && (
+          <div className="auth-assist">
+            <Link href={`/staff-sign-in?organization=${encodeURIComponent(organizationId)}`}>
+              Open staff sign-in
+            </Link>
+            <button
+              className="secondary"
+              type="button"
+              onClick={async () => {
+                const url = new URL("/staff-sign-in", window.location.origin);
+                url.searchParams.set("organization", organizationId);
+                try {
+                  await navigator.clipboard.writeText(url.href);
+                  setStaffLinkCopied(true);
+                } catch {
+                  setMessage("Open staff sign-in and copy its address to share it.");
+                }
+              }}
+            >
+              {staffLinkCopied ? "Link copied" : "Copy staff sign-in link"}
+            </button>
+          </div>
         )}
         <p className="muted">
           Assign the narrowest role needed. Branch roles cannot be saved without

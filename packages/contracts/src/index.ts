@@ -104,7 +104,7 @@ export const loginSchema = z.union([
   }).strict(),
   z.object({
     employeeNumber: employeeLoginNumber,
-    companyCode: z.string().trim().toUpperCase().regex(/^[A-F0-9]{12}$/),
+    companyCode: z.string().trim().toUpperCase().regex(/^(?:[A-F0-9]{12}|(?!0{1,3}$)[0-9]{1,3})$/),
     password: loginPassword,
   }).strict(),
 ]);

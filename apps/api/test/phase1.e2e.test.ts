@@ -286,6 +286,45 @@ try {
   assert.equal(employeeLogin.body.user.email, emails.employee);
   assert.equal((await loginEmployee({ organizationId: orgA })).status, 201);
   assert.equal((await loginEmployee({ organizationId: orgB })).status, 401);
+  // The same four digits and password in a different company must still
+  // authenticate exactly the user belonging to the workspace in the link.
+  await prisma.organizationUser.update({
+    where: {
+      organizationId_userId: {
+        organizationId: orgB,
+        userId: activatedB.body.user.id,
+      },
+    },
+    data: { employeeNumber },
+  });
+  const linkedLoginA = await loginEmployee({ organizationId: orgA });
+  assert.equal(linkedLoginA.status, 201);
+  assert.equal(linkedLoginA.body.signInOrganizationId, orgA);
+  assert.equal(linkedLoginA.body.user.email, emails.employee);
+  const linkedLoginB = await loginEmployee({ organizationId: orgB });
+  assert.equal(linkedLoginB.status, 201);
+  assert.equal(linkedLoginB.body.signInOrganizationId, orgB);
+  assert.equal(linkedLoginB.body.user.email, emails.ownerB);
+  const codeA = company.body.staffCompanyCode as number;
+  const companyB = await hrClient
+    .get("/api/v1/organizations/" + orgB)
+    .set(bearer(tokenB));
+  const codeB = companyB.body.staffCompanyCode as number;
+  for (const code of [codeA, codeB]) {
+    assert.ok(Number.isInteger(code) && code >= 1 && code <= 999);
+  }
+  assert.notEqual(codeA, codeB);
+  const numericA = await loginEmployee({ companyCode: String(codeA) });
+  assert.equal(numericA.status, 201, numericA.text);
+  assert.equal(numericA.body.signInOrganizationId, orgA);
+  assert.equal(numericA.body.user.email, emails.employee);
+  const numericB = await loginEmployee({ companyCode: String(codeB) });
+  assert.equal(numericB.status, 201, numericB.text);
+  assert.equal(numericB.body.signInOrganizationId, orgB);
+  assert.equal(numericB.body.user.email, emails.ownerB);
+  assert.equal((await loginEmployee({ companyCode: "1000" })).status, 400);
+
+
   const membershipPath = `${organizationPath}/users/${employeeInvite.body.membershipId}`;
   assert.equal(
     (
@@ -428,6 +467,7 @@ try {
     .send({ token: temporaryInvite.body.invitationToken });
   assert.equal(activatedTemporary.status, 201);
   assert.equal(activatedTemporary.body.passwordChangeRequired, true);
+  assert.equal(activatedTemporary.body.organizationId, orgA);
 
   const temporaryLogin = await request(app.getHttpServer())
     .post("/api/v1/auth/login")

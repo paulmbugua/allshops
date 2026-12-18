@@ -316,6 +316,7 @@ export class AuthService {
     return {
       success: true,
       email: invitation.user.email,
+      organizationId: invitation.organizationId,
       passwordChangeRequired: true,
     };
   }
@@ -374,7 +375,9 @@ export class AuthService {
               status: { in: ["ACTIVE", "TRIAL"] },
               ...("organizationId" in input
                 ? { id: input.organizationId }
-                : { employeeLoginCode: input.companyCode }),
+                : input.companyCode.length <= 3
+                  ? { staffCompanyCode: Number(input.companyCode) }
+                  : { employeeLoginCode: input.companyCode }),
             },
           },
           include: { user: true },
@@ -405,7 +408,7 @@ export class AuthService {
         code: "INVALID_CREDENTIALS",
         message: "email" in input
           ? "The email or password is incorrect."
-          : "The company, employee number or password is incorrect.",
+          : "Check your company code, employee number and password.",
       });
     }
     if (!user.emailVerifiedAt) {

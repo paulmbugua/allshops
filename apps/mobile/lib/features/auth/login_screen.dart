@@ -13,11 +13,13 @@ class LoginScreen extends ConsumerStatefulWidget {
   const LoginScreen({
     this.initialEmail,
     this.registerOrganizationId,
+    this.staffOrganizationId,
     this.clearingSession,
     super.key,
   });
   final String? initialEmail;
   final String? registerOrganizationId;
+  final String? staffOrganizationId;
   final Future<void>? clearingSession;
   @override
   ConsumerState<LoginScreen> createState() => _LoginScreenState();
@@ -27,6 +29,9 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
   final email = TextEditingController();
   final employeeNumber = TextEditingController();
   final companyCode = TextEditingController();
+  bool useCompanyCode = false;
+  String? organizationId;
+  String? companyName;
   final password = TextEditingController();
   bool employeeSignIn = false;
   bool busy = false;
@@ -38,7 +43,30 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
   void initState() {
     super.initState();
     email.text = widget.initialEmail ?? '';
-    employeeSignIn = widget.registerOrganizationId != null;
+    organizationId =
+        widget.registerOrganizationId ?? widget.staffOrganizationId;
+    employeeSignIn = organizationId != null;
+    _loadCompany();
+  }
+
+  Future<void> _loadCompany() async {
+    final api = ref.read(apiProvider);
+    final id = organizationId ?? await api.rememberedOrganization();
+    if (!mounted || id == null) return;
+    if (organizationId == null) {
+      setState(() {
+        organizationId = id;
+        employeeSignIn = email.text.isEmpty && password.text.isEmpty && !busy;
+      });
+    }
+    try {
+      final company = await api.get<Map<String, dynamic>>(
+        '/organizations/$id/welcome',
+      );
+      if (mounted) setState(() => companyName = company['name'] as String?);
+    } on Object {
+      // Login can still use the selected workspace ID.
+    }
   }
 
   @override
@@ -52,17 +80,26 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
 
   Future<void> submit() async {
     if (busy) return;
+    final useLinkedCompany = organizationId != null && !useCompanyCode;
     if (employeeSignIn &&
-        (!RegExp(r'^(?!0000)[0-9]{4}$').hasMatch(employeeNumber.text) ||
-            (widget.registerOrganizationId == null &&
-                !RegExp(
-                  r'^[A-Fa-f0-9]{12}$',
-                ).hasMatch(companyCode.text.trim())))) {
+        !useLinkedCompany &&
+        !RegExp(r'^(?!0{1,3}$)[0-9]{1,3}$').hasMatch(companyCode.text)) {
       setState(
         () => error = tr(
           context,
-          'Enter your four-digit employee number and company code.',
-          'Weka namba yako ya mfanyakazi ya tarakimu nne na msimbo wa kampuni.',
+          'Enter a company code from 1 to 999.',
+          'Weka msimbo wa kampuni kuanzia 1 hadi 999.',
+        ),
+      );
+      return;
+    }
+    if (employeeSignIn &&
+        !RegExp(r'^(?!0000)[0-9]{4}$').hasMatch(employeeNumber.text)) {
+      setState(
+        () => error = tr(
+          context,
+          'Enter your four-digit employee number.',
+          'Weka namba yako ya mfanyakazi ya tarakimu nne.',
         ),
       );
       return;
@@ -76,51 +113,48 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
     try {
       await widget.clearingSession;
       if (!mounted) return;
-      final body = await ref
-          .read(apiProvider)
-          .login(
-            employeeSignIn ? employeeNumber.text : email.text,
-            password.text,
-            organizationId: employeeSignIn
-                ? widget.registerOrganizationId
-                : null,
-            companyCode: employeeSignIn && widget.registerOrganizationId == null
-                ? companyCode.text
-                : null,
-          );
+      final api = ref.read(apiProvider);
+      final body = await api.login(
+        employeeSignIn ? employeeNumber.text : email.text,
+        password.text,
+        organizationId: employeeSignIn && useLinkedCompany
+            ? organizationId
+            : null,
+        companyCode: employeeSignIn && !useLinkedCompany
+            ? companyCode.text
+            : null,
+      );
       final user = CurrentUser.fromJson(body['user'] as Map<String, dynamic>);
       final requestedOrganizationId =
-          body['signInOrganizationId'] as String? ??
-          widget.registerOrganizationId;
+          body['signInOrganizationId'] as String? ?? organizationId;
+      final companyMembership = user.memberships
+          .where((member) => member.organizationId == requestedOrganizationId)
+          .firstOrNull;
+      final membership = employeeSignIn
+          ? companyMembership
+          : companyMembership ?? user.memberships.firstOrNull;
+      if (membership == null) {
+        throw Exception('No active business membership is available.');
+      }
+      await api.rememberOrganization(membership.organizationId);
       if (!mounted) return;
       if (user.mustChangePassword) {
-        await Navigator.of(context).pushReplacement(
+        await Navigator.of(context).pushAndRemoveUntil(
           MaterialPageRoute(
             builder: (_) => TemporaryPasswordScreen(
               user: user,
-              organizationId: requestedOrganizationId,
+              organizationId: membership.organizationId,
             ),
           ),
+          (_) => false,
         );
         return;
       }
-      if (user.memberships.isEmpty) {
-        throw Exception('No active business membership is available.');
-      }
-      await Navigator.of(context).pushReplacement(
+      await Navigator.of(context).pushAndRemoveUntil(
         MaterialPageRoute(
-          builder: (_) => HomeScreen(
-            user: user,
-            membership:
-                user.memberships
-                    .where(
-                      (member) =>
-                          member.organizationId == requestedOrganizationId,
-                    )
-                    .firstOrNull ??
-                user.memberships.first,
-          ),
+          builder: (_) => HomeScreen(user: user, membership: membership),
         ),
+        (_) => false,
       );
     } catch (value) {
       if (!mounted) return;
@@ -211,6 +245,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                 ),
                 const SizedBox(height: 36),
                 DropdownButtonFormField<bool>(
+                  key: ValueKey(organizationId),
                   initialValue: employeeSignIn,
                   decoration: InputDecoration(
                     labelText: tr(context, 'Sign in with', 'Ingia kwa'),
@@ -240,11 +275,25 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                 ),
                 const SizedBox(height: 14),
                 if (employeeSignIn) ...[
-                  if (widget.registerOrganizationId == null) ...[
+                  if (organizationId != null &&
+                      !useCompanyCode &&
+                      companyName != null) ...[
+                    Text(
+                      tr(
+                        context,
+                        'Signing in to $companyName',
+                        'Unaingia $companyName',
+                      ),
+                      style: Theme.of(context).textTheme.titleSmall,
+                    ),
+                    const SizedBox(height: 12),
+                  ],
+                  if (organizationId == null || useCompanyCode)
                     TextField(
                       controller: companyCode,
-                      textCapitalization: TextCapitalization.characters,
-                      maxLength: 12,
+                      keyboardType: TextInputType.number,
+                      inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                      maxLength: 3,
                       textInputAction: TextInputAction.next,
                       decoration: InputDecoration(
                         labelText: tr(
@@ -252,15 +301,31 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                           'Company code',
                           'Msimbo wa kampuni',
                         ),
-                        helperText: tr(
-                          context,
-                          'Use the code in your invitation.',
-                          'Tumia msimbo kwenye mwaliko wako.',
-                        ),
                       ),
                     ),
-                    const SizedBox(height: 14),
-                  ],
+                  if (organizationId != null &&
+                      widget.registerOrganizationId == null)
+                    TextButton(
+                      onPressed: busy
+                          ? null
+                          : () => setState(() {
+                              useCompanyCode = !useCompanyCode;
+                              error = null;
+                            }),
+                      child: Text(
+                        useCompanyCode
+                            ? tr(
+                                context,
+                                'Use selected company',
+                                'Tumia kampuni iliyochaguliwa',
+                              )
+                            : tr(
+                                context,
+                                'Enter a different company code',
+                                'Weka msimbo wa kampuni nyingine',
+                              ),
+                      ),
+                    ),
                   TextField(
                     controller: employeeNumber,
                     keyboardType: TextInputType.number,

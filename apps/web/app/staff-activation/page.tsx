@@ -8,6 +8,7 @@ import { api } from "../lib/api";
 function StaffActivation() {
   const token = useSearchParams().get("token") ?? "";
   const [state, setState] = useState<"working" | "done" | "failed">("working");
+  const [organizationId, setOrganizationId] = useState<string>();
   const [message, setMessage] = useState(
     "Activating your assigned AllShops access…",
   );
@@ -17,11 +18,15 @@ function StaffActivation() {
       setMessage("This activation link is incomplete.");
       return;
     }
-    void api<{ email: string }>("/auth/activate-invitation", {
-      method: "POST",
-      body: JSON.stringify({ token }),
-    })
-      .then(() => {
+    void api<{ email: string; organizationId?: string }>(
+      "/auth/activate-invitation",
+      {
+        method: "POST",
+        body: JSON.stringify({ token }),
+      },
+    )
+      .then(({ organizationId }) => {
+        setOrganizationId(organizationId);
         setState("done");
         setMessage(
           "Account activated. Sign in with the temporary password in your email.",
@@ -47,7 +52,14 @@ function StaffActivation() {
         </h1>
         <p className={state === "failed" ? "error" : "notice"}>{message}</p>
         {state === "done" && (
-          <Link className="button-link" href="/login">
+          <Link
+            className="button-link"
+            href={
+              organizationId
+                ? "/login?organization=" + encodeURIComponent(organizationId)
+                : "/login"
+            }
+          >
             Continue to sign in
           </Link>
         )}

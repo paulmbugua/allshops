@@ -104,6 +104,7 @@ class _StaffActivationScreenState extends ConsumerState<StaffActivationScreen> {
   bool busy = true;
   String message = 'Activating your assigned access…';
   String? email;
+  String? organizationId;
 
   @override
   void initState() {
@@ -122,6 +123,7 @@ class _StaffActivationScreenState extends ConsumerState<StaffActivationScreen> {
       if (!mounted) return;
       setState(() {
         email = result['email']?.toString();
+        organizationId = result['organizationId'] as String?;
         message =
             'Your account is active. Sign in with the temporary password from your email.';
         busy = false;
@@ -144,7 +146,12 @@ class _StaffActivationScreenState extends ConsumerState<StaffActivationScreen> {
     action: busy
         ? null
         : () => Navigator.of(context).pushReplacement(
-            MaterialPageRoute(builder: (_) => LoginScreen(initialEmail: email)),
+            MaterialPageRoute(
+              builder: (_) => LoginScreen(
+                initialEmail: email,
+                staffOrganizationId: organizationId,
+              ),
+            ),
           ),
     actionLabel: 'Continue to sign in',
   );

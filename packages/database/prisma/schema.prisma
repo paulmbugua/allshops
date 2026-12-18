@@ -373,6 +373,7 @@ model Organization {
   brandAccentColor   String             @default("#FFCF5C")
   idleTimeoutMinutes Int                @default(5)
   employeePrefix     String             @default("EMP")
+  staffCompanyCode   Int                @unique @default(dbgenerated("nextval('staff_company_code_seq'::regclass)"))
   employeeLoginCode  String             @unique @default(dbgenerated("upper(substr(replace((gen_random_uuid())::text, '-'::text, ''::text), 1, 12))"))
   nextEmployeeNumber Int                @default(1)
   nextBranchNumber   Int                @default(1)

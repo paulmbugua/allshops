@@ -13,9 +13,14 @@ export default function LoginPage() {
   const [idle, setIdle] = useState(false);
   const [organizationId, setOrganizationId] = useState<string | null>(null);
   const [employeeSignIn, setEmployeeSignIn] = useState(false);
+  const [useCompanyCode, setUseCompanyCode] = useState(false);
+  const [companyName, setCompanyName] = useState("");
+  const [companyUnavailable, setCompanyUnavailable] = useState(false);
   useEffect(() => {
     const query = new URLSearchParams(window.location.search);
-    const organizationId = query.get("organization");
+    const organizationId =
+      query.get("organization") ??
+      localStorage.getItem("allshops_last_organization");
     setIdle(query.get("reason") === "idle");
     if (
       organizationId &&
@@ -23,10 +28,14 @@ export default function LoginPage() {
     ) {
       setOrganizationId(organizationId);
       setEmployeeSignIn(true);
+      void api<{ name: string }>(`/organizations/${organizationId}/welcome`)
+        .then(({ name }) => setCompanyName(name))
+        .catch(() => setCompanyUnavailable(true));
     }
   }, []);
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    const useLinkedCompany = !!organizationId && !useCompanyCode;
     setLoading(true);
     setError("");
     const data = new FormData(event.currentTarget);
@@ -37,7 +46,7 @@ export default function LoginPage() {
           ...(employeeSignIn
             ? {
                 employeeNumber: data.get("employeeNumber"),
-                ...(organizationId
+                ...(useLinkedCompany
                   ? { organizationId }
                   : { companyCode: data.get("companyCode") }),
               }
@@ -120,21 +129,39 @@ export default function LoginPage() {
         </label>
         {employeeSignIn ? (
           <>
-            {!organizationId && (
+            {organizationId && !useCompanyCode ? (
+              <p className="muted">
+                {companyName
+                  ? `Signing in to ${companyName}`
+                  : companyUnavailable
+                    ? "Company name unavailable. Check that you opened your company’s link."
+                    : "Loading your company…"}
+              </p>
+            ) : (
               <label>
                 Company code
                 <input
                   name="companyCode"
+                  inputMode="numeric"
+                  maxLength={3}
+                  pattern="(?!0{1,3}$)[0-9]{1,3}"
                   required
-                  pattern="[A-Fa-f0-9]{12}"
-                  maxLength={12}
-                  autoCapitalize="characters"
                 />
-                <small>
-                  Find this in your invitation or ask your company
-                  administrator.
-                </small>
               </label>
+            )}
+            {organizationId && !idle && (
+              <button
+                type="button"
+                className="link-button"
+                onClick={() => {
+                  setUseCompanyCode(!useCompanyCode);
+                  setError("");
+                }}
+              >
+                {useCompanyCode
+                  ? "Use selected company"
+                  : "Enter a different company code"}
+              </button>
             )}
             <label>
               Employee number
@@ -142,7 +169,7 @@ export default function LoginPage() {
                 name="employeeNumber"
                 required
                 inputMode="numeric"
-                pattern="[0-9]{4}"
+                pattern="(?!0000)[0-9]{4}"
                 maxLength={4}
                 autoComplete="username"
               />
