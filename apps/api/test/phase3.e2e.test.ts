@@ -748,6 +748,7 @@ try {
   console.log("Loyalty award and receipt regression checks passed.");
   const mpesaEnv = {
     MPESA_ORGANIZATION_ID: orgId,
+    MPESA_ACCOUNTS: "",
     MPESA_MODE: "sandbox",
     MPESA_PAYBILL: "174379",
     MPESA_CONSUMER_KEY: "fixture-key",
@@ -787,6 +788,17 @@ try {
   };
   try {
     const path = `/api/v1/organizations/${orgId}/pos/mpesa`;
+    const { darajaConfig } = await import("../src/daraja.js");
+    assert.equal(darajaConfig(orgId)?.shortcode, "174379");
+    const second = randomUUID();
+    process.env.MPESA_ACCOUNTS = JSON.stringify({
+      [orgId]: mpesaEnv, [second]: { ...mpesaEnv, MPESA_PAYBILL: "174380" },
+    });
+    assert.equal(darajaConfig(second)?.shortcode, "174380");
+    assert.equal(darajaConfig(randomUUID()), null);
+    process.env.MPESA_ACCOUNTS = "invalid";
+    assert.equal(darajaConfig(orgId), null);
+    process.env.MPESA_ACCOUNTS = JSON.stringify({ [orgId]: mpesaEnv });
     const input = {
       phone: "0712345678",
       expectedMinor: 20_000,
@@ -836,6 +848,67 @@ try {
     .set(bearer(cashier));
   assert.equal(unknownBarcode.status, 200);
   assert.ok(unknownBarcode.text === "" || unknownBarcode.text === "null");
+  const giftPath = `/api/v1/organizations/${orgId}/customers/${enrolled.id}/gift-cards`;
+  const issue = (token: string) => request(server).post(giftPath).set(bearer(token))
+    .send({ amountMinor: 300, fundingRef: "TEST-123" });
+  assert.equal((await issue(cashier)).status, 403);
+  const card = await issue(owner);
+  assert.equal(card.status, 201, JSON.stringify(card.body));
+  assert.equal((await issue(owner)).status, 409);
+  const giftBalance = async () => (await request(server).get(giftPath).set(bearer(cashier))).body[0].balanceMinor;
+  const useCard = (id: string, customerId: string | null) => request(server).post(endpoint)
+    .set(bearer(cashier)).set("Idempotency-Key", id).send({
+      branchId, customerId, items: [{ productId: nonStockId, quantity: "1" }],
+      payments: [{ method: "OTHER", reference: `GIFT:${card.body.id}`, amountMinor: 200 }],
+    });
+  assert.equal((await useCard(key(), null)).status, 400);
+  const spendKey = key();
+  const spent = await useCard(spendKey, enrolled.id);
+  assert.equal(spent.status, 201, JSON.stringify(spent.body));
+  assert.equal((await useCard(spendKey, enrolled.id)).body.id, spent.body.id);
+  const declined = await useCard(key(), enrolled.id);
+  assert.equal(declined.status, 409);
+  assert.equal(declined.body.code, "GIFT_CARD_DECLINED");
+  assert.equal(await giftBalance(), 100);
+  const reversalKey = key();
+  const restore = () => request(server).post(`/api/v1/organizations/${orgId}/sales/${spent.body.id}/refund`)
+    .set(bearer(owner)).set("Idempotency-Key", reversalKey).send({
+      amountMinor: 200, method: "CASH", reason: "Return to card",
+      items: [{ saleItemId: spent.body.items[0].id, quantity: "1", amountMinor: 200 }],
+    });
+  const restored = await restore();
+  assert.equal(restored.status, 201, JSON.stringify(restored.body));
+  assert.equal(restored.body.method, "OTHER");
+  assert.equal((await restore()).body.id, restored.body.id);
+  assert.equal(await giftBalance(), 300);
+  assert.equal(await prisma.auditLog.count({where: {organizationId: orgId, action: {startsWith: "GIFT_CARD_"}}}), 3);
+  const race = await Promise.all([useCard(key(), enrolled.id), useCard(key(), enrolled.id)]);
+  assert.deepEqual(race.map(result => result.status).sort(), [201, 409]);
+  assert.equal(await giftBalance(), 100);
+  console.log("Gift card issue, debit, refund, replay and audit checks passed.");
+  const shifts = `/api/v1/organizations/${orgId}/register-shifts`;
+  const openShift = (token:string, branch:string) => request(server).post(shifts).set(bearer(token))
+    .send({ branchId:branch, openingCashMinor:1000 });
+  assert.equal((await openShift(owner,foreignBranch.body.id)).status,404);
+  const opens = await Promise.all([openShift(cashier,branchId),openShift(cashier,branchId)]);
+  assert.deepEqual(opens.map(r=>r.status).sort(),[201,409]);
+  const shiftPath = `${shifts}/${opens.find(r=>r.status===201)!.body.id}`;
+  const movement = () => request(server).post(`${shiftPath}/movements`).set(bearer(cashier))
+    .send({type:"CASH_OUT",amountMinor:50,reason:"Change float"});
+  assert.equal((await movement()).status,201);
+  const shiftSale = await request(server).post(endpoint).set(bearer(cashier)).set("Idempotency-Key",key())
+    .send({branchId,items:[{productId:nonStockId,quantity:"1"}],payments:[{method:"CASH",amountMinor:300}]});
+  assert.equal(shiftSale.status,201);
+  const closeShift = () => request(server).patch(`${shiftPath}/close`).set(bearer(cashier)).send({countedCashMinor:1100});
+  const closed = await closeShift();
+  assert.equal(closed.status,200, JSON.stringify(closed.body));
+  assert.equal(closed.body.expectedCashMinor,1150);
+  assert.equal(closed.body.varianceMinor,-50);
+  assert.equal((await movement()).status,404);
+  assert.equal((await closeShift()).status,404);
+  assert.equal((await request(server).patch(`${shiftPath}/approve`).set(bearer(owner))).status,200);
+  assert.equal(await prisma.operationalAlert.count({where:{organizationId:orgId,entityId:closed.body.id,type:"CASH_VARIANCE"}}),1);
+  console.log("Shift isolation, concurrent opening, cash change, closure, variance and approval passed.");
   const reconciliation = await request(server)
     .get(`/api/v1/organizations/${orgId}/inventory/reconciliation`)
     .set(bearer(owner));
@@ -845,6 +918,7 @@ try {
     "Phase 3 e2e passed: checkout atomicity, payments, discounts, idempotency, concurrency, held sales, receipts, tenancy, RBAC, and reconciliation.",
   );
 } finally {
+  await prisma.saleRefund.deleteMany({where: {organizationId: {in: organizations}}});
   await prisma.payment.deleteMany({
     where: { organizationId: { in: organizations } },
   });

@@ -339,6 +339,7 @@ enum FiscalOutboxStatus {
 }
 
 model Organization {
+  giftCards GiftCard[]
   clockDevices HrClockDevice[]
   overtimeRates HrOvertimeRate[]
   overtimeShifts HrOvertimeShift[]
@@ -2242,6 +2243,7 @@ model SupplierPayment {
 }
 
 model Customer {
+  giftCards GiftCard[]
   id               String   @id @default(uuid()) @db.Uuid
   organizationId   String   @db.Uuid
   name             String
@@ -3018,4 +3020,21 @@ model Commission {
   @@index([organizationId, branchId, earnedAt])
   @@index([organizationId, saleId])
   @@map("commissions")
+}
+
+model GiftCard {
+  id             String @id @default(uuid()) @db.Uuid
+  organizationId String @db.Uuid
+  customerId     String @db.Uuid
+  issuedBy       String @db.Uuid
+  fundingRef     String
+  issuedMinor    Int
+  balanceMinor   Int
+  createdAt      DateTime @default(now())
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  customer       Customer @relation(fields: [customerId], references: [id], onDelete: Restrict)
+
+  @@unique([organizationId, fundingRef])
+  @@index([organizationId, customerId])
+  @@map("gift_cards")
 }

@@ -46,7 +46,7 @@ interface Customer {
   balanceMinor?: number;
   creditLimitMinor?: number | null;
 }
-type TenderMode = "CASH" | "LOCAL_CARD";
+type TenderMode = "CASH" | "LOCAL_CARD" | "GIFT";
 type MpesaPayer = { maskedPhone: string; enrolledName: string | null };
 type MpesaIntent = {
   id: string;
@@ -194,7 +194,21 @@ export default function PosPage() {
     Number.isFinite(splitCashMinor) &&
     splitCashMinor > 0 &&
     splitCashMinor < total;
+  const [giftCards, setGiftCards] = useState<{id: string; balanceMinor: number}[]>([]);
+  const [giftId, setGiftId] = useState("");
+  useEffect(() => {
+    let active = true;
+    setGiftCards([]);
+    setGiftId("");
+    if (tenderMode !== "GIFT" || !customerId || !organizationId || mpesaSelected) return;
+    void api<typeof giftCards>(`/organizations/${organizationId}/customers/${customerId}/gift-cards`)
+      .then(rows => { if (active) setGiftCards(rows); })
+      .catch(() => { if (active) setMessage("Gift cards unavailable. Reconnect and try again."); });
+    return () => { active = false; };
+  }, [customerId, organizationId, tenderMode, mpesaSelected, paymentPanelOpen]);
+  const validGift = !!customerId && total > 0 && giftCards.some(card => card.id === giftId && card.balanceMinor >= total);
   const canCompleteSale =
+    (tenderMode !== "GIFT" || validGift) &&
     !busy &&
     cart.length > 0 &&
     !(
@@ -387,6 +401,7 @@ export default function PosPage() {
     orderBoardOpen,
     busy,
     tenderMode,
+    giftId, validGift, customerId,
     splitTender,
     mpesaSelected,
   ]);
@@ -743,7 +758,10 @@ export default function PosPage() {
         : total;
       if (!splitTender && tenderMode === "CASH" && tenderedMinor < total)
         throw new Error("Cash received cannot be less than the sale total.");
-      const payment = splitTender
+      if (tenderMode === "GIFT" && !validGift) throw new Error("Select a gift card with enough balance.");
+      const payment = tenderMode === "GIFT"
+        ? { method: "OTHER", reference: `GIFT:${giftId}`, amountMinor: total }
+        : splitTender
         ? [
             { method: "CASH", amountMinor: splitCashMinor },
             {
@@ -962,6 +980,7 @@ export default function PosPage() {
     setLoyaltyOpen(false);
     setAppointmentId("");
     setCustomerId("");
+    setTenderMode("CASH");
     window.setTimeout(() => searchRef.current?.focus(), 0);
   }
   function clearTicket() {
@@ -984,6 +1003,7 @@ export default function PosPage() {
     setCompletedSale(undefined);
     setAppointmentId("");
     setCustomerId("");
+    setTenderMode("CASH");
     setDiscountType("");
     setDiscountValue("");
     setCashTender("");
@@ -1024,6 +1044,7 @@ export default function PosPage() {
       setPlacedOrder(placed);
       setCart([]);
       setCustomerId("");
+    setTenderMode("CASH");
       setSelectedCartKey("");
       setDiscountType("");
       setDiscountValue("");
@@ -1641,7 +1662,7 @@ export default function PosPage() {
                   <strong>Payment</strong>
                   <small>
                     {customer?.name ?? "Walk-in customer"} ·{" "}
-                    {tenderMode === "CASH" ? "Cash" : "Local card"}
+                    {tenderMode === "CASH" ? "Cash" : tenderMode === "GIFT" ? "Gift card" : "Local card"}
                   </small>
                 </span>
                 <b>{formatMinorCurrency(total)}</b>
@@ -1726,6 +1747,7 @@ export default function PosPage() {
                     {(
                       [
                         ["CASH", "Cash", "Record cash and calculate change."],
+                        ["GIFT", "Gift card", "Use an enrolled customer’s prepaid balance."],
                         [
                           "LOCAL_CARD",
                           "Local bank card",
@@ -1745,6 +1767,7 @@ export default function PosPage() {
                         onClick={() => {
                           setMpesaSelected(false);
                           setTenderMode(value);
+                          setSplitTender(false);
                           setMessage("");
                         }}
                       >
@@ -1777,7 +1800,17 @@ export default function PosPage() {
                     )}
                   </div>
                 )}
-                {!mpesaSelected && (
+                {!mpesaSelected && tenderMode === "GIFT" && (
+                  <label>Gift card · verify the customer before payment
+                    <select value={giftId} onChange={e => setGiftId(e.target.value)} disabled={busy || !customerId}>
+                      <option value="">{!customerId ? "Choose a customer above" : giftCards.length ? "Choose a card covering the full bill" : "No cards available"}</option>
+                      {giftCards.map(card => <option key={card.id} value={card.id} disabled={card.balanceMinor < total}>
+                        Card {card.id.slice(-6)} · {formatMinorCurrency(card.balanceMinor)}
+                      </option>)}
+                    </select>
+                  </label>
+                )}
+                {!mpesaSelected && tenderMode !== "GIFT" && (
                   <label className="pos-split-toggle">
                     <input
                       type="checkbox"

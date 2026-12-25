@@ -42,11 +42,14 @@ await runTest("apps/api/test-dist/test/phase7.e2e.test.js");
 await runTest("apps/api/test-dist/test/phase8.e2e.test.js");
 await runTest("apps/api/test-dist/test/paystack.e2e.test.js");
 await runTest("apps/api/test-dist/test/phase9.test.js");
+await runTest("apps/api/test-dist/test/manufacturing.e2e.test.js");
+await runTest("apps/api/test-dist/test/hr-workforce.e2e.test.js");
+await runTest("apps/api/test-dist/test/labourer-role.e2e.test.js");
 compile("apps/web/tsconfig.test.json");
 await runTest("apps/web/test-dist/test/offline-db.test.js");
 
 const { performanceSummary } = await import(
-  pathToFileURL(path.join(root, "apps/api/dist/observability.js")).href
+  pathToFileURL(path.join(root, "apps/api/test-dist/src/observability.js")).href
 );
 const representativeRoutes = performanceSummary().filter(({ route }) =>
   ["/sales/checkout", "/sync/sales", "/reports/dashboard", "/products"].some(
@@ -57,4 +60,4 @@ console.log(
   `Measured integration latency: ${JSON.stringify(representativeRoutes)}`,
 );
 
-console.log("All Phase 0 through Phase 9 regression tests passed.");
+console.log("All foundation, manufacturing and workforce regression tests passed.");

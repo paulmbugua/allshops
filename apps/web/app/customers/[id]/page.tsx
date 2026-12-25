@@ -4,7 +4,7 @@ import { useParams } from "next/navigation";
 import { useEffect, useState, type FormEvent } from "react";
 import { AppShell } from "../../components/app-shell";
 import { Can } from "../../components/permission-context";
-import { api, selectedOrganization } from "../../lib/api";
+import { api, selectedOrganization, type CurrentUser } from "../../lib/api";
 import { formatMinorCurrency } from "../../lib/catalogue";
 import { moneyInputToMinor, type Customer } from "../../lib/phase4";
 
@@ -13,6 +13,42 @@ export default function CustomerDetailPage() {
   const organizationId = selectedOrganization();
   const [customer, setCustomer] = useState<Customer>();
   const [message, setMessage] = useState("");
+  const [cards, setCards] = useState<{ id: string; balanceMinor: number; issuedMinor: number }[]>([]);
+  const [issuing, setIssuing] = useState(false);
+  const [canIssue, setCanIssue] = useState(false);
+  const cardsPath = `/organizations/${organizationId}/customers/${id}/gift-cards`;
+  useEffect(() => {
+    if (!organizationId) return;
+    let active = true;
+    setCards([]);
+    setCanIssue(false);
+    void api<typeof cards>(cardsPath).then(rows => { if (active) setCards(rows); })
+      .catch(() => { if (active) setMessage("Could not load gift cards. Refresh before issuing a card."); });
+    void api<CurrentUser>("/auth/me").then(user => {
+      if (active) setCanIssue(user.memberships.some(m => m.organizationId === organizationId && ["OWNER","ADMIN"].includes(m.role)));
+    }).catch(() => {});
+    return () => { active = false; };
+  }, [cardsPath, organizationId]);
+
+  async function issueCard(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (issuing || !canIssue) return;
+    const form = event.currentTarget;
+    const data = new FormData(form);
+    const amountMinor = moneyInputToMinor(String(data.get("amount")));
+    if (!window.confirm(`Issue ${formatMinorCurrency(amountMinor)} to ${customer?.name}? Verify the funds first.`)) return;
+    setIssuing(true);
+    try {
+      const card = await api<(typeof cards)[number]>(cardsPath, { method: "POST", body: JSON.stringify({
+        amountMinor, fundingRef: data.get("fundingRef")
+      }) });
+      setCards(current => [card, ...current]);
+      form.reset();
+      setMessage("Gift card issued. Select this customer at checkout to redeem it.");
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : "Check the customer balance before retrying.");
+    } finally { setIssuing(false); }
+  }
   const load = () =>
     organizationId &&
     api<Customer>(`/organizations/${organizationId}/customers/${id}`)
@@ -45,7 +81,8 @@ export default function CustomerDetailPage() {
   async function pay(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!organizationId) return;
-    const form = new FormData(event.currentTarget);
+    const formElement = event.currentTarget;
+    const form = new FormData(formElement);
     try {
       await api(`/organizations/${organizationId}/customers/${id}/payments`, {
         method: "POST",
@@ -59,7 +96,7 @@ export default function CustomerDetailPage() {
         }),
       });
       setMessage("Payment recorded and allocated oldest-balance first.");
-      event.currentTarget.reset();
+      formElement.reset();
       void load();
     } catch (error) {
       setMessage(error instanceof Error ? error.message : "Payment failed.");
@@ -260,6 +297,14 @@ export default function CustomerDetailPage() {
             </div>
           </>
         )}
+        <h2>Gift cards</h2>
+        {cards.map(card => <p key={card.id}>Card {card.id.slice(-6)} · {formatMinorCurrency(card.balanceMinor)} available of {formatMinorCurrency(card.issuedMinor)}</p>)}
+        {canIssue && customer.isActive && <form className="form-grid" onSubmit={issueCard}>
+          <p>Only issue against a verified external payment. This does not collect funds or record cash in the till.</p>
+          <label>Amount (KES)<input type="number" min="0.01" step="0.01" name="amount" required /></label>
+          <label>Unique payment reference<input name="fundingRef" minLength={4} maxLength={80} required /></label>
+          <button disabled={issuing}>Issue gift card</button>
+        </form>}
         {message && <p className="notice">{message}</p>}
       </section>
     </AppShell>

@@ -3,6 +3,8 @@ import 'package:allshops_mobile/core/models.dart';
 import 'package:allshops_mobile/features/modules/print_centre.dart';
 import 'package:allshops_mobile/features/pos/payment_followup.dart';
 import 'package:flutter/material.dart';
+import 'package:dio/dio.dart';
+import 'package:allshops_mobile/features/pos/pos_screen.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 class PaymentApi implements ApiClient {
@@ -36,6 +38,20 @@ class PaymentApi implements ApiClient {
 }
 
 void main() {
+  test(
+    'checkout separates definitive declines from uncertain network results',
+    () {
+      DioException failed(int status, String code) => DioException(
+        requestOptions: RequestOptions(path: '/sales/checkout'),
+        error: ApiFailure('Declined', status: status, code: code),
+      );
+      expect(checkoutDeclined(failed(409, 'GIFT_CARD_DECLINED')), isTrue);
+      expect(checkoutDeclined(failed(400, 'VALIDATION_ERROR')), isTrue);
+      expect(checkoutDeclined(failed(409, 'REQUEST_IN_PROGRESS')), isFalse);
+      expect(checkoutDeclined(failed(503, 'NETWORK_ERROR')), isFalse);
+    },
+  );
+
   test(
     'cashiers can find the Print Centre without management reporting access',
     () {

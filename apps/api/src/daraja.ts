@@ -1,17 +1,29 @@
 import { ServiceUnavailableException } from "@nestjs/common";
 
 export function darajaConfig(organizationId: string) {
+  const { API_URL, MPESA_ACCOUNTS } = process.env;
+  let account: Record<string, string | undefined> = process.env;
+  if (MPESA_ACCOUNTS) {
+    try {
+      const accounts = JSON.parse(MPESA_ACCOUNTS);
+      if (!accounts || Array.isArray(accounts) || !Object.hasOwn(accounts, organizationId)) return null;
+      const selected = accounts[organizationId];
+      if (!selected || typeof selected !== "object" || Array.isArray(selected) ||
+          Object.values(selected).some(value => typeof value !== "string")) return null;
+      account = selected;
+    } catch {
+      return null;
+    }
+  } else if (organizationId !== process.env.MPESA_ORGANIZATION_ID) return null;
   const {
-    MPESA_ORGANIZATION_ID,
     MPESA_CONSUMER_KEY,
     MPESA_CONSUMER_SECRET,
     MPESA_PAYBILL,
     MPESA_PASSKEY,
     MPESA_MODE,
-    API_URL,
-  } = process.env;
+  } = account;
   if (
-    organizationId !== MPESA_ORGANIZATION_ID ||
+    !organizationId ||
     !MPESA_CONSUMER_KEY ||
     !MPESA_CONSUMER_SECRET ||
     !MPESA_PASSKEY ||

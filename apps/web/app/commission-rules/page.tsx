@@ -45,7 +45,8 @@ export default function CommissionRulesPage() {
   async function create(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!organizationId) return;
-    const data = new FormData(event.currentTarget);
+    const formElement = event.currentTarget;
+    const data = new FormData(formElement);
     const type = String(data.get("type"));
     const value = String(data.get("value"));
     try {
@@ -60,7 +61,7 @@ export default function CommissionRulesPage() {
             : { valueMinor: decimalCurrencyToMinor(value) }),
         }),
       });
-      event.currentTarget.reset();
+      formElement.reset();
       setMessage("Commission rule created.");
       await load();
     } catch (error) {

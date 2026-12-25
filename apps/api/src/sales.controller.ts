@@ -51,6 +51,22 @@ const kenyaMobile = z
 export class SalesController {
   constructor(private readonly sales: SalesService) {}
 
+  @RequirePermission("customer.update")
+  @Post("customers/:customerId/gift-cards")
+  issueGiftCard(@Req() request: RequestContext, @Param("customerId") id: string, @Body() body: unknown) {
+    const input = parseInput(z.object({
+      amountMinor: z.number().int().positive().max(2147483647),
+      fundingRef: z.string().trim().min(4).max(80).regex(/^[a-zA-Z0-9._/-]+$/).transform(v => v.toUpperCase()),
+    }), body);
+    return this.sales.issueGiftCard(request.tenant!, request.user!.id, assertUuid(id, "customerId"), input);
+  }
+
+  @RequirePermission("customer.read")
+  @Get("customers/:customerId/gift-cards")
+  giftCards(@Req() request: RequestContext, @Param("customerId") id: string) {
+    return this.sales.giftCards(request.tenant!, assertUuid(id, "customerId"));
+  }
+
   @RequirePermission("sale.create", "payment.record")
   @Get("pos/mpesa")
   async mpesaStatus(@Req() request: RequestContext) {
@@ -253,7 +269,7 @@ export class SalesController {
       ["Sale total", money(sale.totalMinor)], ["Paid", money(sale.paidMinor)], ["Balance due", money(sale.balanceMinor)],
     ];
     for (const payment of sale.payments) {
-      const method = payment.method === "OTHER" && payment.reference?.startsWith("M-PESA") ? payment.reference.split(":", 1)[0]! : payment.method.replaceAll("_", " ");
+      const method = payment.reference?.startsWith("GIFT:") ? "Gift card" : payment.method === "OTHER" && payment.reference?.startsWith("M-PESA") ? payment.reference.split(":", 1)[0]! : payment.method.replaceAll("_", " ");
       summary.push([method, money(payment.amountMinor)]);
     }
     if (summary.length > 15) summary.splice(15, summary.length - 15, ["Additional payments", "See the sale detail for the full breakdown"]);

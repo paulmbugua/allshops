@@ -737,9 +737,8 @@ export class SalesService {
       const retained: Prisma.SaleItemUncheckedCreateWithoutSaleInput[] = [];
       const separated: Prisma.SaleItemUncheckedCreateWithoutSaleInput[] = [];
       for (const item of sale.items) {
-        const { id, saleId: _saleId, createdAt: _createdAt, kitchenIngredients, ...rest } = item;
-        const snapshot = { ...rest, kitchenIngredients: kitchenIngredients ?? Prisma.DbNull };
-        const quantity = quantities.get(id);
+        const snapshot = this.restaurantSnapshot(item);
+        const quantity = quantities.get(item.id);
         if (!quantity) {
           retained.push(snapshot);
           continue;
@@ -794,8 +793,7 @@ export class SalesService {
       }
       const combined = new Map<string, Prisma.SaleItemUncheckedCreateWithoutSaleInput>();
       for (const item of [...target.items, ...source.items]) {
-        const { id: _id, saleId: _saleId, createdAt: _createdAt, kitchenIngredients, ...rest } = item;
-        const snapshot = { ...rest, kitchenIngredients: kitchenIngredients ?? Prisma.DbNull };
+        const snapshot = this.restaurantSnapshot(item);
         const lineKey = `${item.productId}:${item.variantId ?? "BASE"}:${item.staffProfileId ?? "NONE"}`;
         const prior = combined.get(lineKey);
         if (!prior) {
@@ -839,6 +837,35 @@ export class SalesService {
       throw new ConflictException("Settle discounted or part-paid bills separately to preserve their totals.");
     }
     return sale;
+  }
+
+  // Copy financial and kitchen snapshots, never the original bill or line identity.
+  private restaurantSnapshot(item: Prisma.SaleItemGetPayload<true>) {
+    return {
+      organizationId: item.organizationId,
+      productId: item.productId,
+      variantId: item.variantId,
+      staffProfileId: item.staffProfileId,
+      productNameSnapshot: item.productNameSnapshot,
+      variantNameSnapshot: item.variantNameSnapshot,
+      skuSnapshot: item.skuSnapshot,
+      barcodeSnapshot: item.barcodeSnapshot,
+      quantity: item.quantity,
+      unitPriceMinor: item.unitPriceMinor,
+      unitCostMinor: item.unitCostMinor,
+      grossMinor: item.grossMinor,
+      discountMinor: item.discountMinor,
+      taxMinor: item.taxMinor,
+      totalMinor: item.totalMinor,
+      kitchenStation: item.kitchenStation,
+      kitchenIngredients: item.kitchenIngredients ?? Prisma.DbNull,
+      etimsItemCode: item.etimsItemCode,
+      etimsItemClassCode: item.etimsItemClassCode,
+      etimsTaxTypeCode: item.etimsTaxTypeCode,
+      etimsTaxRateBps: item.etimsTaxRateBps,
+      etimsPackageUnitCode: item.etimsPackageUnitCode,
+      etimsQuantityUnitCode: item.etimsQuantityUnitCode,
+    } satisfies Prisma.SaleItemUncheckedCreateWithoutSaleInput;
   }
 
   private restaurantLinePortion(item: Prisma.SaleItemUncheckedCreateWithoutSaleInput, quantity: Prisma.Decimal) {
@@ -1150,6 +1177,9 @@ export class SalesService {
           },
           include: { items: true },
         });
+        if (existing && (existing.saleId !== saleId || existing.amountMinor !== input.amountMinor ||
+            (tenant.branchId && existing.branchId !== tenant.branchId)))
+          throw new ConflictException("This refund key belongs to another request.");
         if (existing) return existing;
         const sale = await tx.sale.findFirst({
           where: {
@@ -1232,6 +1262,15 @@ export class SalesService {
             code: "REFUND_TOTAL_MISMATCH",
             message: "Refund lines must equal the refund amount.",
           });
+        const gift = await tx.payment.findFirst({ where: { organizationId: tenant.organizationId,
+          saleId, method: "OTHER", status: "RECORDED", reference: { startsWith: "GIFT:" } } });
+        if (gift?.reference) {
+          const cardId = gift.reference.slice(5);
+          await tx.giftCard.update({ where: { id: cardId, organizationId: tenant.organizationId, customerId: sale.customerId! },
+            data: { balanceMinor: { increment: input.amountMinor } } });
+          await this.audit(tx, tenant.organizationId, userId, "GIFT_CARD_REFUNDED", sale.id,
+            { cardId, amountMinor: input.amountMinor });
+        }
         const refund = await tx.saleRefund.create({
           data: {
             organizationId: tenant.organizationId,
@@ -1239,9 +1278,9 @@ export class SalesService {
             saleId: sale.id,
             kind: input.kind,
             amountMinor: input.amountMinor,
-            method: input.method,
+            method: gift ? "OTHER" : input.method,
             reason: input.reason,
-            reference: input.reference,
+            reference: gift?.reference ?? input.reference,
             replacementSaleId: input.replacementSaleId,
             idempotencyKey,
             createdBy: userId,
@@ -1420,6 +1459,37 @@ export class SalesService {
 
   detail(tenant: TenantContext, saleId: string) {
     return this.saleDetail(prisma, tenant, saleId);
+  }
+
+  giftCards(tenant: TenantContext, customerId: string) {
+    return prisma.giftCard.findMany({
+      where: { organizationId: tenant.organizationId, customerId },
+      select: { id: true, issuedMinor: true, balanceMinor: true, createdAt: true },
+      orderBy: { createdAt: "desc" },
+    });
+  }
+
+  async issueGiftCard(tenant: TenantContext, userId: string, customerId: string,
+    input: { amountMinor: number; fundingRef: string }) {
+    if (!["OWNER", "ADMIN"].includes(tenant.roleCode))
+      throw new ForbiddenException("Only an owner or administrator can issue gift cards.");
+    const { organizationId } = tenant;
+    return prisma.$transaction(async tx => {
+      const customer = await tx.customer.findFirst({ where: { id: customerId, organizationId, isActive: true } });
+      if (!customer) throw new NotFoundException("Choose an active customer.");
+      const inserted = await tx.giftCard.createMany({
+        data: [{ organizationId, customerId, issuedBy: userId, fundingRef: input.fundingRef,
+          issuedMinor: input.amountMinor, balanceMinor: input.amountMinor }],
+        skipDuplicates: true,
+      });
+      if (!inserted.count) throw new ConflictException("This funding reference has already been used. Check the existing card.");
+      const card = await tx.giftCard.findUniqueOrThrow({
+        where: { organizationId_fundingRef: { organizationId, fundingRef: input.fundingRef } },
+      });
+      await tx.auditLog.create({ data: { organizationId, userId, action: "GIFT_CARD_ISSUED",
+        entityType: "GiftCard", entityId: card.id, afterJson: { customerId, amountMinor: input.amountMinor } } });
+      return card;
+    });
   }
 
   activeMpesa(tenant: TenantContext, userId: string) {
@@ -1999,6 +2069,22 @@ export class SalesService {
       }
     }
     if (payment.rows.length > 0) {
+      const gifts = payment.rows.filter(row => row.reference?.startsWith("GIFT:"));
+      if (gifts.length) {
+        const gift = gifts[0]!;
+        const id = z.string().uuid().safeParse(gift.reference!.slice(5));
+        if (!customer || !id.success || options?.offline || gift.method !== "OTHER" ||
+            gifts.length !== 1 || payment.rows.length !== 1 || gift.appliedMinor !== totals.totalMinor)
+          throw new BadRequestException("Select the enrolled customer and one gift card covering the full online sale.");
+        const debit = await tx.giftCard.updateMany({
+          where: { id: id.data, organizationId: tenant.organizationId, customerId: customer.id,
+            balanceMinor: { gte: gift.appliedMinor } },
+          data: { balanceMinor: { decrement: gift.appliedMinor } },
+        });
+        if (!debit.count) throw new ConflictException({code: "GIFT_CARD_DECLINED", message: "Check the customer and available gift card balance."});
+        await this.audit(tx, tenant.organizationId, userId, "GIFT_CARD_REDEEMED", sale.id,
+          { cardId: id.data, amountMinor: gift.appliedMinor });
+      }
       const manualMpesa = payment.rows.filter((row) => row.method === "OTHER" && row.reference?.startsWith("M-PESA MANUAL:"));
       if (manualMpesa.some((row) => !/^M-PESA MANUAL:[A-Z0-9]{8,16}$/.test(row.reference!))) {
         throw new BadRequestException("Enter a valid M-Pesa transaction code.");

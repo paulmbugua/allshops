@@ -58,7 +58,8 @@ export default function AppointmentsPage() {
   async function create(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!organizationId) return;
-    const data = new FormData(event.currentTarget);
+    const formElement = event.currentTarget;
+    const data = new FormData(formElement);
     const staffProfileId = String(data.get("staffProfileId"));
     try {
       await api(`/organizations/${organizationId}/appointments`, {
@@ -73,7 +74,7 @@ export default function AppointmentsPage() {
           ],
         }),
       });
-      event.currentTarget.reset();
+      formElement.reset();
       setBranchId("");
       setServiceProductId("");
       setMessage("Appointment booked.");

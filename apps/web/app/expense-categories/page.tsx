@@ -21,7 +21,8 @@ export default function ExpenseCategoriesPage() {
   async function create(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!organizationId) return;
-    const form = new FormData(event.currentTarget);
+    const formElement = event.currentTarget;
+    const form = new FormData(formElement);
     try {
       await api(`/organizations/${organizationId}/expense-categories`, {
         method: "POST",
@@ -30,7 +31,7 @@ export default function ExpenseCategoriesPage() {
           description: String(form.get("description") ?? "") || null,
         }),
       });
-      event.currentTarget.reset();
+      formElement.reset();
       void load();
     } catch (error) {
       setMessage(

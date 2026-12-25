@@ -49,7 +49,8 @@ export default function BranchSettingsPage() {
   async function create(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!organizationId) return;
-    const data = new FormData(event.currentTarget);
+    const formElement = event.currentTarget;
+    const data = new FormData(formElement);
     try {
       const branch = await api<Branch>(
         `/organizations/${organizationId}/branches`,
@@ -64,7 +65,7 @@ export default function BranchSettingsPage() {
         },
       );
       setBranches((current) => [...current, branch]);
-      event.currentTarget.reset();
+      formElement.reset();
       setMessage("Branch created.");
     } catch (caught) {
       setMessage(

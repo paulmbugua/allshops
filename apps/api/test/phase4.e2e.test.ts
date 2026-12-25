@@ -1263,6 +1263,10 @@ try {
     sent++;
   };
   try {
+    await prisma.restaurantReservationMail.update({
+      where: { bookingId: booked.body.id },
+      data: { nextAttemptAt: new Date(Date.now() - 1000) },
+    });
     const notifications = app.get(RestaurantMailService);
     await Promise.all([notifications.processNext(), notifications.processNext()]);
   } finally {
@@ -1288,6 +1292,11 @@ try {
       endsAt: new Date(Date.now() + 21_600_000).toISOString(), confirmationPhone: "0712 345 678",
     });
     assert.equal(smsBooking.status, 201, JSON.stringify(smsBooking.body));
+    // Make this fixture due before racing workers, even if database and application clocks differ.
+    await prisma.restaurantReservationSms.update({
+      where: { bookingId: smsBooking.body.id },
+      data: { nextAttemptAt: new Date(Date.now() - 1000) },
+    });
     await Promise.all([sms.processNext(), sms.processNext()]);
     const status = await prisma.restaurantReservationSms.findUniqueOrThrow({ where: { bookingId: smsBooking.body.id } });
     assert.equal(status.status, "SUBMITTED");

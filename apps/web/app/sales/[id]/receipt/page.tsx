@@ -116,7 +116,7 @@ export default function ReceiptPage() {
         <hr />
         {sale.payments.map((payment) => (
           <p key={payment.id}>
-            {payment.method === "OTHER" &&
+            {payment.reference?.startsWith("GIFT:") ? "Gift card" : payment.method === "OTHER" &&
             payment.reference?.startsWith("M-PESA")
               ? payment.reference.split(":", 1)[0]
               : payment.method.replaceAll("_", " ")}

@@ -117,7 +117,8 @@ export default function EtimsSettingsPage() {
   async function saveConfiguration(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!organizationId) return;
-    const data = new FormData(event.currentTarget);
+    const formElement = event.currentTarget;
+    const data = new FormData(formElement);
     try {
       await api(`/organizations/${organizationId}/etims/configuration`, {
         method: "PUT",
@@ -134,7 +135,7 @@ export default function EtimsSettingsPage() {
       setMessage(
         "eTIMS configuration saved. The communication key is encrypted.",
       );
-      event.currentTarget.reset();
+      formElement.reset();
       await load();
     } catch (caught) {
       setMessage(
@@ -178,7 +179,8 @@ export default function EtimsSettingsPage() {
   async function saveProduct(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!organizationId) return;
-    const data = new FormData(event.currentTarget);
+    const formElement = event.currentTarget;
+    const data = new FormData(formElement);
     const taxTypeCode = String(data.get("taxTypeCode"));
     try {
       await api(`/organizations/${organizationId}/etims/products`, {
@@ -197,7 +199,7 @@ export default function EtimsSettingsPage() {
         }),
       });
       setMessage("Product tax and KRA classification saved.");
-      event.currentTarget.reset();
+      formElement.reset();
       await load();
     } catch (caught) {
       setMessage(

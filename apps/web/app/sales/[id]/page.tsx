@@ -121,6 +121,7 @@ export default function SalePage() {
       });
       setRefundReason("");
       setMessage(
+        sale.payments.some(p => p.reference?.startsWith("GIFT:")) ? "Refund credited to the original gift card. No cash is due." :
         `${refundKind[0]}${refundKind.slice(1).toLowerCase()} completed and stock reversal recorded.`,
       );
       await load();

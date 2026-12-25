@@ -12,6 +12,10 @@ import '../../core/models.dart';
 import 'pos_orders_screen.dart';
 import 'payment_followup.dart';
 
+bool checkoutDeclined(Object error) =>
+    const [400, 403, 404, 422].contains(apiStatusCode(error)) ||
+    apiErrorCode(error) == 'GIFT_CARD_DECLINED';
+
 class PosScreen extends ConsumerStatefulWidget {
   const PosScreen({super.key, required this.membership, this.active = true});
   final Membership membership;
@@ -534,12 +538,13 @@ class _PosScreenState extends ConsumerState<PosScreen> {
 
   Future<String?> checkout({
     int? splitCash,
+    String? giftId,
     String? customerId,
     int discountMinor = 0,
   }) async {
     if (cart.isEmpty || branchId == null) return null;
     final due = totalMinor - discountMinor;
-    if (splitCash == null && tender == 'CASH') {
+    if (giftId == null && splitCash == null && tender == 'CASH') {
       final enteredMinor = cash.text.trim().isEmpty
           ? due
           : _cashAmount(cash.text);
@@ -565,7 +570,9 @@ class _PosScreenState extends ConsumerState<PosScreen> {
         'totalMinor': totalMinor,
       },
     );
-    final payment = tender == 'CASH'
+    final payment = giftId != null
+        ? {'method': 'OTHER', 'amountMinor': due, 'reference': 'GIFT:$giftId'}
+        : tender == 'CASH'
         ? {
             'method': 'CASH',
             'amountMinor': cash.text.trim().isEmpty
@@ -646,7 +653,10 @@ class _PosScreenState extends ConsumerState<PosScreen> {
         await search();
         AppLogger.info('pos', 'checkout_synced');
       } else {
-        if (splitCash != null || customerId != null || discountMinor > 0) {
+        if (giftId != null ||
+            splitCash != null ||
+            customerId != null ||
+            discountMinor > 0) {
           throw ApiFailure(
             'Reconnect before recording a split payment, customer, or discount.',
           );
@@ -661,9 +671,7 @@ class _PosScreenState extends ConsumerState<PosScreen> {
         stackTrace: stackTrace,
         fields: {'durablySaved': durablySaved},
       );
-      if (durablySaved &&
-          error is ApiFailure &&
-          [400, 403, 404, 422].contains(error.status)) {
+      if (durablySaved && checkoutDeclined(error)) {
         await ref
             .read(offlineStoreProvider)
             .markCheckout(
@@ -675,8 +683,8 @@ class _PosScreenState extends ConsumerState<PosScreen> {
       }
       if (durablySaved) cart.clear();
       message = durablySaved
-          ? 'Payment is saved safely on this device. Reconnect and tap sync. ${error.toString()}'
-          : 'Could not save this payment. Do not collect payment yet. ${error.toString()}';
+          ? 'Payment confirmation is pending. Reconnect and sync before collecting any further payment.'
+          : 'Payment was not recorded. ${apiErrorMessage(error)}';
     }
     if (cart.isEmpty) {
       cash.clear();
@@ -813,6 +821,12 @@ class _PosScreenState extends ConsumerState<PosScreen> {
             canDiscount:
                 status != null &&
                 widget.membership.hasPermission('sale.discount'),
+            loadCards: (customerId) async {
+              final rows = await api.get<List<dynamic>>(
+                '/organizations/$organizationId/customers/$customerId/gift-cards',
+              );
+              return rows.cast<Map<String, dynamic>>();
+            },
             lookupCustomer:
                 status != null &&
                     widget.membership.hasPermission('customer.read')
@@ -969,6 +983,7 @@ class _PosScreenState extends ConsumerState<PosScreen> {
     for (final row in rows) {
       final key = row['idempotency_key'] as String;
       final organization = row['organization_id'] as String;
+      if (organization != organizationId) continue;
       try {
         await ref
             .read(apiProvider)
@@ -981,7 +996,11 @@ class _PosScreenState extends ConsumerState<PosScreen> {
       } catch (error) {
         await ref
             .read(offlineStoreProvider)
-            .markCheckout(key, 'RETRYABLE', error: error.toString());
+            .markCheckout(
+              key,
+              checkoutDeclined(error) ? 'FAILED' : 'RETRYABLE',
+              error: apiErrorMessage(error),
+            );
       }
     }
   }
@@ -1317,6 +1336,7 @@ class _CheckoutSheet extends StatefulWidget {
     required this.online,
     required this.canDiscount,
     required this.lookupCustomer,
+    required this.loadCards,
     required this.totalMinor,
     required this.onTender,
     required this.onBank,
@@ -1329,10 +1349,12 @@ class _CheckoutSheet extends StatefulWidget {
   final bool busy, online;
   final bool canDiscount;
   final Future<List<Map<String, dynamic>>> Function(String)? lookupCustomer;
+  final Future<List<Map<String, dynamic>>> Function(String) loadCards;
   final int totalMinor;
   final ValueChanged<String> onTender, onBank, onRemove;
   final Future<String?> Function({
     int? splitCash,
+    String? giftId,
     String? customerId,
     int discountMinor,
   })
@@ -1433,6 +1455,68 @@ class _CheckoutSheetState extends State<_CheckoutSheet> {
     widget.onRemove(key);
     setState(() {});
     if (cart.isEmpty) Navigator.pop(context);
+  }
+
+  Future<void> payByGiftCard() async {
+    final id = customer?['id']?.toString();
+    if (id == null || busy || invalidDiscount || totalMinor <= 0) return;
+    setState(() {
+      processing = true;
+      error = null;
+    });
+    try {
+      final cards = await widget.loadCards(id);
+      if (!mounted || customer?['id'] != id) return;
+      if (cards.isEmpty) {
+        setState(() => error = 'This customer has no gift cards.');
+        return;
+      }
+      final chosen = await showDialog<String>(
+        context: context,
+        builder: (ctx) => SimpleDialog(
+          title: Text('Pay ${orderMoney(totalMinor)} by gift card'),
+          children: [
+            const Padding(
+              padding: EdgeInsets.all(16),
+              child: Text(
+                'Verify the customer. Choose a card covering the full bill.',
+              ),
+            ),
+            for (final card in cards)
+              ListTile(
+                title: Text(
+                  'Card ${card["id"].toString().split("-").last.substring(6)}',
+                ),
+                subtitle: Text(
+                  '${orderMoney(card["balanceMinor"] as int)} available',
+                ),
+                enabled: (card['balanceMinor'] as int) >= totalMinor,
+                onTap: () => Navigator.pop(ctx, card['id'] as String),
+              ),
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('Cancel'),
+            ),
+          ],
+        ),
+      );
+      if (chosen == null || !mounted || customer?['id'] != id) return;
+      final failure = await widget.onCheckout(
+        giftId: chosen,
+        customerId: id,
+        discountMinor: discountMinor,
+      );
+      if (!mounted) return;
+      if (cart.isEmpty) {
+        Navigator.pop(context);
+        return;
+      }
+      setState(() => error = failure);
+    } catch (e) {
+      if (mounted) setState(() => error = apiErrorMessage(e));
+    } finally {
+      if (mounted) setState(() => processing = false);
+    }
   }
 
   Future<void> onCheckout() async {
@@ -1738,6 +1822,14 @@ class _CheckoutSheetState extends State<_CheckoutSheet> {
               Text(
                 error!,
                 style: TextStyle(color: Theme.of(context).colorScheme.error),
+              ),
+            if (widget.online && customer != null && !split)
+              OutlinedButton.icon(
+                onPressed: busy || invalidDiscount || totalMinor <= 0
+                    ? null
+                    : payByGiftCard,
+                icon: const Icon(Icons.card_giftcard),
+                label: const Text('Pay with gift card'),
               ),
             if (widget.online)
               OutlinedButton.icon(
