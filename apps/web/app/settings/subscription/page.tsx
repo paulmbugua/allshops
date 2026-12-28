@@ -204,7 +204,7 @@ export default function SubscriptionPage() {
               className={interval === "ANNUAL" ? "active" : ""}
               onClick={() => setIntervalValue("ANNUAL")}
             >
-              Annual <small>2 months free</small>
+              Annual
             </button>
           </div>
         </div>
@@ -212,7 +212,16 @@ export default function SubscriptionPage() {
           {plans
             .filter((plan) => plan.code !== "ENTERPRISE")
             .map((plan) => {
-              const current = details?.plan.code === plan.code;
+              const current =
+                details?.plan.code === plan.code && details.status === "ACTIVE";
+              const saving =
+                (12 * plan.monthlyPriceMinor - plan.annualPriceMinor) / 100;
+              const tooSmall = plan.limits.filter(
+                (limit) =>
+                  limit.value !== null &&
+                  (usage[limit.limitCode.split(".")[0]!]?.current ?? 0) >
+                    limit.value,
+              );
               const price =
                 (interval === "ANNUAL"
                   ? plan.annualPriceMinor
@@ -223,7 +232,7 @@ export default function SubscriptionPage() {
                   key={plan.id}
                 >
                   {plan.code === "BUSINESS" && (
-                    <span className="plan-ribbon">Most popular</span>
+                    <span className="plan-ribbon">For busy shops</span>
                   )}
                   <div className="plan-icon" aria-hidden>
                     {plan.code === "STARTER"
@@ -245,6 +254,12 @@ export default function SubscriptionPage() {
                     </strong>
                     <span>/{interval === "ANNUAL" ? "year" : "month"}</span>
                   </div>
+                  {saving > 0 && (
+                    <p>
+                      Save {plan.currency} {saving.toLocaleString("en-KE")} a
+                      year with annual billing.
+                    </p>
+                  )}
                   <div className="plan-limits">
                     {plan.limits.map((limit) => (
                       <span key={limit.limitCode}>
@@ -273,9 +288,20 @@ export default function SubscriptionPage() {
                       </div>
                     ))}
                   </div>
+                  {tooSmall.length > 0 && (
+                    <p role="status">
+                      Over the limit for{" "}
+                      {tooSmall
+                        .map((limit) => limitLabel(limit.limitCode))
+                        .join(", ")}
+                      . Reduce usage or choose a larger plan.
+                    </p>
+                  )}
                   <button
                     onClick={() => void select(plan.code)}
-                    disabled={current || !can("billing.manage")}
+                    disabled={
+                      current || tooSmall.length > 0 || !can("billing.manage")
+                    }
                   >
                     {current
                       ? "Current plan"
@@ -292,8 +318,8 @@ export default function SubscriptionPage() {
             <div>
               <strong>Need a tailored rollout?</strong>
               <span>
-                Enterprise adds custom limits, assisted deployment and
-                multi-site planning.
+                Request a quote for additional users, sites, implementation or
+                training. Hardware, SMS and provider fees are separate.
               </span>
             </div>
             <a href="mailto:support@ekazi.co.ke">Talk to AllShops</a>
@@ -375,7 +401,7 @@ function planOutcomes(code: string) {
       STARTER: {
         icon: "✦",
         title: "Simple daily selling",
-        detail: "Products, checkout, customers, stock and essential reports.",
+        detail: "Checkout, suppliers, purchases, stock and essential reports.",
       },
       BUSINESS: {
         icon: "◆",
@@ -402,7 +428,7 @@ function featureLabel(code: string) {
         reports: "Core reporting",
         suppliers: "Suppliers & purchasing",
         purchases: "Purchase workflows",
-        expenses: "Expense tracking",
+        expenses: "Expenses and fleet management",
         customer_credit: "Customer credit",
         reports_profit: "Profit reporting",
         exports: "Protected exports",

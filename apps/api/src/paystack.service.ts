@@ -171,6 +171,10 @@ export class PaystackService {
         code: "BILLING_RECORD_NOT_DUE",
         message: "A payable subscription billing record was not found.",
       });
+    // Usage may have grown since the invoice was created. Check before collecting money.
+    await prisma.$transaction((tx) =>
+      this.subscriptions.checkCapacity(tx, tenant.organizationId, bill.planId),
+    );
     return this.initializeQuoted(
       tenant,
       userId,

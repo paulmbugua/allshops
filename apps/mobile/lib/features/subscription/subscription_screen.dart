@@ -306,6 +306,9 @@ class _SubscriptionScreenState extends ConsumerState<SubscriptionScreen>
                   ],
                 ),
                 const SizedBox(height: 10),
+                const Text(
+                  'Per business within the listed limits. Hardware, onsite training, SMS and provider fees are separate.',
+                ),
                 ..._plans
                     .where((plan) => plan['code'] != 'ENTERPRISE')
                     .map(
@@ -313,8 +316,9 @@ class _SubscriptionScreenState extends ConsumerState<SubscriptionScreen>
                         plan: plan,
                         interval: _interval,
                         current:
+                            _subscription?['status'] == 'ACTIVE' &&
                             (_subscription?['plan'] as Map?)?['code'] ==
-                            plan['code'],
+                                plan['code'],
                         canManage: widget.membership.hasPermission(
                           'billing.manage',
                         ),
@@ -478,6 +482,10 @@ class _PlanCard extends StatelessWidget {
                 as num? ??
             0) /
         100;
+    final saving =
+        ((plan['monthlyPriceMinor'] as num) * 12 -
+            (plan['annualPriceMinor'] as num)) /
+        100;
     final features = (plan['features'] as List<dynamic>? ?? const [])
         .whereType<Map<String, dynamic>>()
         .where((item) => item['enabled'] == true)
@@ -546,7 +554,7 @@ class _PlanCard extends StatelessWidget {
                     borderRadius: BorderRadius.circular(20),
                   ),
                   child: const Text(
-                    'MOST POPULAR',
+                    'BUSY SHOPS',
                     style: TextStyle(fontSize: 9, fontWeight: FontWeight.w900),
                   ),
                 ),
@@ -614,6 +622,10 @@ class _PlanCard extends StatelessWidget {
               ],
             ),
           ),
+          if (saving > 0)
+            Text(
+              "Save ${plan['currency']} ${saving.toStringAsFixed(saving % 1 == 0 ? 0 : 2)} a year with annual billing.",
+            ),
           const SizedBox(height: 12),
           Wrap(
             spacing: 7,
@@ -807,7 +819,7 @@ String _featureLabel(String code) =>
       'reports': 'Core reporting',
       'suppliers': 'Suppliers & purchasing',
       'purchases': 'Purchase workflows',
-      'expenses': 'Expense tracking',
+      'expenses': 'Expenses and fleet management',
       'customer_credit': 'Customer credit',
       'reports_profit': 'Profit reporting',
       'exports': 'Protected exports',

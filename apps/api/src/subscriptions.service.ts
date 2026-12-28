@@ -85,6 +85,31 @@ export class SubscriptionsService {
     });
   }
 
+  async checkCapacity(
+    tx: Prisma.TransactionClient,
+    organizationId: string,
+    planId: string,
+    scheduled = false,
+  ) {
+    const blockers = await this.entitlements.planBlockers(
+      tx,
+      organizationId,
+      planId,
+    );
+    if (!blockers.length) return;
+    const details = blockers
+      .map((b) => b.limitCode.split(".")[0] + " " + b.current + "/" + b.maximum)
+      .join(", ");
+    throw new ConflictException({
+      code: scheduled ? "PLAN_DOWNGRADE_BLOCKED" : "PLAN_CAPACITY_EXCEEDED",
+      message:
+        "This plan is too small for your current usage (" +
+        details +
+        "). Reduce usage or choose a larger plan.",
+      blockers,
+    });
+  }
+
   async selectPlan(
     organizationId: string,
     userId: string,
@@ -110,28 +135,13 @@ export class SubscriptionsService {
             code: "ENTERPRISE_CONTACT_REQUIRED",
             message: "Enterprise plans require platform-assisted activation.",
           });
-        if (
+        const scheduled =
           subscription.status === "ACTIVE" &&
           target.sortOrder < subscription.plan.sortOrder &&
-          subscription.currentPeriodEnd
-        ) {
-          const usage = await this.entitlements.usage(organizationId);
-          const targetLimits = await tx.planLimit.findMany({
-            where: { planId: target.id },
-          });
-          const blockers = targetLimits.flatMap((limit) => {
-            const key = limit.limitCode.split(".")[0] as keyof typeof usage;
-            const current = usage[key]?.current ?? 0;
-            return limit.value !== null && current > limit.value
-              ? [{ limitCode: limit.limitCode, current, maximum: limit.value }]
-              : [];
-          });
-          if (blockers.length)
-            throw new ConflictException({
-              code: "PLAN_DOWNGRADE_BLOCKED",
-              message: "Reduce active usage before scheduling this downgrade.",
-              blockers,
-            });
+          subscription.currentPeriodEnd &&
+          subscription.currentPeriodEnd > new Date();
+        await this.checkCapacity(tx, organizationId, target.id, !!scheduled);
+        if (scheduled) {
           const updated = await tx.subscription.update({
             where: { id: subscription.id },
             data: {
@@ -161,6 +171,21 @@ export class SubscriptionsService {
           input.billingInterval === "ANNUAL"
             ? target.annualPriceMinor
             : target.monthlyPriceMinor;
+        if (amountMinor <= 0)
+          throw new ConflictException("Contact support for a quote.");
+        const existing = await tx.billingRecord.findFirst({
+          where: {
+            organizationId,
+            subscriptionId: subscription.id,
+            planId: target.id,
+            status: "DUE",
+            billingInterval: input.billingInterval,
+            amountMinor,
+            currency: target.currency,
+          },
+          orderBy: { createdAt: "desc" },
+        });
+        if (existing) return { billingRecord: existing, scheduled: false };
         const billingNumber = await this.nextBillingNumber(
           tx,
           organizationId,
@@ -182,14 +207,8 @@ export class SubscriptionsService {
             dueAt: periodStart,
           },
         });
-        await tx.subscription.update({
-          where: { id: subscription.id },
-          data: {
-            pendingPlanId: target.id,
-            billingInterval: input.billingInterval,
-            version: { increment: 1 },
-          },
-        });
+        // Only settled invoices change the plan or interval. Leave any
+        // scheduled downgrade intact if checkout is abandoned.
         await this.event(tx, subscription, "PLAN_SELECTED", userId, {
           toPlanId: target.id,
           metadata: { billingRecordId: bill.id },
@@ -379,6 +398,7 @@ export class SubscriptionsService {
           data: {
             planId: bill.planId,
             pendingPlanId: null,
+            changeEffectiveAt: null,
             status: "ACTIVE",
             billingInterval: bill.billingInterval,
             currency: bill.currency,

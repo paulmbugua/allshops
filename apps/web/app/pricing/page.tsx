@@ -36,7 +36,7 @@ export default function PricingPage() {
             </p>
           </div>
           <div className="pricing-assurance" aria-label="Plan benefits">
-            <span>✓ No setup surprises</span>
+            <span>✓ Per business, within listed limits</span>
             <span>✓ Pay monthly or annually</span>
             <span>✓ Upgrade when ready</span>
           </div>
@@ -48,7 +48,7 @@ export default function PricingPage() {
               key={plan.id}
             >
               {plan.code === "BUSINESS" && (
-                <span className="pricing-badge">Most popular</span>
+                <span className="pricing-badge">For busy shops</span>
               )}
               <div className="pricing-plan-top">
                 <span className="pricing-plan-mark" aria-hidden>
@@ -84,7 +84,11 @@ export default function PricingPage() {
               <div className="pricing-limits">
                 {plan.limits.slice(0, 4).map((limit) => (
                   <span key={limit.limitCode}>
-                    <strong>{limit.value ?? "Unlimited"}</strong>
+                    <strong>
+                      {plan.code === "ENTERPRISE"
+                        ? "Custom"
+                        : (limit.value ?? "Unlimited")}
+                    </strong>
                     {pricingLimitLabel(limit.limitCode)}
                   </span>
                 ))}
@@ -94,7 +98,6 @@ export default function PricingPage() {
                 <ul>
                   {plan.features
                     .filter((feature) => feature.enabled)
-                    .slice(0, 7)
                     .map((feature) => (
                       <li key={feature.featureCode}>
                         {pricingFeatureLabel(feature.featureCode)}
@@ -123,6 +126,17 @@ export default function PricingPage() {
                   {plan.currency}{" "}
                   {(plan.annualPriceMinor / 100).toLocaleString()} billed
                   annually
+                  {plan.annualPriceMinor < plan.monthlyPriceMinor * 12 && (
+                    <>
+                      {" "}
+                      · Save {plan.currency}{" "}
+                      {(
+                        (plan.monthlyPriceMinor * 12 - plan.annualPriceMinor) /
+                        100
+                      ).toLocaleString("en-KE")}{" "}
+                      a year
+                    </>
+                  )}
                 </small>
               )}
             </article>
@@ -132,6 +146,12 @@ export default function PricingPage() {
           <span>Already have an AllShops account?</span>
           <Link href="/login">Sign in to your workspace →</Link>
         </div>
+        <p>
+          Prices cover software access within the limits shown. Hardware, onsite
+          training, SMS and payment provider charges are separate. For a large
+          payroll, manufacturing rollout or a custom integration, request a
+          written quote.
+        </p>
       </section>
     </main>
   );
@@ -188,9 +208,9 @@ function pricingFeatureLabel(code: string) {
         inventory: "Inventory control",
         customers: "Customer records",
         reports: "Core reporting",
-        suppliers: "Suppliers and purchasing",
-        purchases: "Purchase workflows",
-        expenses: "Expense tracking",
+        suppliers: "Supplier records",
+        purchases: "Purchasing and stock receiving",
+        expenses: "Expenses and fleet management",
         customer_credit: "Customer credit",
         reports_profit: "Profit reporting",
         exports: "Protected exports",

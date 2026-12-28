@@ -54,30 +54,11 @@ export class EntitlementService {
         current.changeEffectiveAt &&
         current.changeEffectiveAt <= now
       ) {
-        const targetLimits = await tx.planLimit.findMany({
-          where: { planId: current.pendingPlanId },
-        });
-        const blockers: Array<{
-          limitCode: LimitCode;
-          current: number;
-          maximum: number;
-        }> = [];
-        for (const limit of targetLimits) {
-          const limitCode = limit.limitCode as LimitCode;
-          if (
-            ![
-              "branches.max",
-              "users.max",
-              "devices.max",
-              "products.max",
-            ].includes(limitCode)
-          )
-            continue;
-          await this.lock(tx, organizationId, limitCode);
-          const used = await this.usageCount(tx, organizationId, limitCode);
-          if (limit.value !== null && used > limit.value)
-            blockers.push({ limitCode, current: used, maximum: limit.value });
-        }
+        const blockers = await this.planBlockers(
+          tx,
+          organizationId,
+          current.pendingPlanId,
+        );
         const targetPlanId = current.pendingPlanId;
         await tx.subscription.update({
           where: { id: current.id },
@@ -226,6 +207,36 @@ export class EntitlementService {
         current,
         maximum,
       });
+  }
+
+  async planBlockers(
+    tx: Prisma.TransactionClient,
+    organizationId: string,
+    planId: string,
+  ) {
+    const targetLimits = await tx.planLimit.findMany({
+      where: { planId },
+      orderBy: { limitCode: "asc" },
+    });
+    const blockers: Array<{
+      limitCode: LimitCode;
+      current: number;
+      maximum: number;
+    }> = [];
+    for (const limit of targetLimits) {
+      const limitCode = limit.limitCode as LimitCode;
+      if (
+        !["branches.max", "users.max", "devices.max", "products.max"].includes(
+          limitCode,
+        )
+      )
+        continue;
+      await this.lock(tx, organizationId, limitCode);
+      const used = await this.usageCount(tx, organizationId, limitCode);
+      if (limit.value !== null && used > limit.value)
+        blockers.push({ limitCode, current: used, maximum: limit.value });
+    }
+    return blockers;
   }
 
   async usage(organizationId: string) {

@@ -327,6 +327,62 @@ try {
   assert.equal(appointmentBlocked.status, 403);
   assert.equal(appointmentBlocked.body.code, "FEATURE_NOT_INCLUDED");
 
+  const select = (planCode: string, billingInterval = "MONTHLY") =>
+    request(server)
+      .post(base + "/subscription/select-plan")
+      .set(bearer(token))
+      .send({ planCode, billingInterval });
+  const catalogue = (await request(server).get("/api/v1/plans")).body;
+  assert.deepEqual(
+    catalogue.map(
+      (p: {
+        code: string;
+        monthlyPriceMinor: number;
+        annualPriceMinor: number;
+      }) => [p.code, p.monthlyPriceMinor, p.annualPriceMinor],
+    ),
+    [
+      ["STARTER", 150000, 1500000],
+      ["BUSINESS", 290000, 2900000],
+      ["GROWTH", 550000, 5500000],
+      ["ENTERPRISE", 0, 0],
+    ],
+  );
+  assert.ok(
+    ["suppliers", "purchases"].every((code) =>
+      catalogue[0].features.some(
+        (f: { featureCode: string; enabled: boolean }) =>
+          f.featureCode === code && f.enabled,
+      ),
+    ),
+  );
+  const growth = await prisma.plan.findUniqueOrThrow({
+    where: { code: "GROWTH" },
+  });
+  await prisma.subscription.update({
+    where: { organizationId },
+    data: { planId: growth.id },
+  });
+  const annual = await select("GROWTH", "ANNUAL");
+  assert.equal(annual.status, 201, JSON.stringify(annual.body));
+  assert.equal(annual.body.billingRecord.amountMinor, 5500000);
+  const unpaid = await prisma.subscription.findUniqueOrThrow({
+    where: { organizationId },
+  });
+  assert.equal(unpaid.billingInterval, "MONTHLY");
+  assert.equal(unpaid.pendingPlanId, null);
+  const second = await request(server)
+    .post(base + "/branches")
+    .set(bearer(token))
+    .send({ name: "Additional", code: "B2" });
+  assert.equal(second.status, 201, JSON.stringify(second.body));
+  const blocked = await select("BUSINESS");
+  assert.equal(blocked.status, 409);
+  assert.equal(blocked.body.code, "PLAN_CAPACITY_EXCEEDED");
+  await prisma.branch.update({
+    where: { id: second.body.id },
+    data: { isActive: false },
+  });
   const tampered = await request(server)
     .post(`${base}/subscription/select-plan`)
     .set(bearer(token))
@@ -345,6 +401,11 @@ try {
     businessPlan.monthlyPriceMinor,
   );
   const billId = selection.body.billingRecord.id as string;
+  assert.equal((await select("BUSINESS")).body.billingRecord.id, billId);
+  assert.equal(
+    (await select("BUSINESS", "ANNUAL")).body.billingRecord.amountMinor,
+    2900000,
+  );
   const subscriptionId = trial.id;
   const paymentCountBefore = await prisma.payment.count({
     where: { organizationId },
