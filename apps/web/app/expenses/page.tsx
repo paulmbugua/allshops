@@ -31,6 +31,7 @@ export default function ExpensesPage() {
             <small>Recorded total</small>
             <strong>{formatMinorCurrency(total)}</strong>
           </div>
+          <Link className="button-link secondary" href="/fleet">Fleet &amp; vehicle costs</Link>
           <Can permissions={["expense.create"]}>
             <Link className="button-link" href="/expenses/new">
               Record expense

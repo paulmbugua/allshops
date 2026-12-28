@@ -210,7 +210,7 @@ export function AppShell({
             <small>{t("Expenses")}</small>
           )}
           {can("expense.read") && (
-            <Link href="/expenses">{t("Expense history")}</Link>
+            <><Link href="/expenses">{t("Expense history")}</Link><Link href="/fleet">Fleet &amp; vehicle costs</Link></>
           )}
           {can("expense_category.read") && (
             <Link href="/expense-categories">{t("Categories")}</Link>

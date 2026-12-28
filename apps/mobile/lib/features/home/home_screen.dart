@@ -15,6 +15,7 @@ import '../modules/module_screen.dart';
 import '../modules/workspace_screen.dart';
 import '../modules/print_centre.dart';
 import '../manufacturing/manufacturing_screen.dart';
+import '../modules/fleet_screen.dart';
 import '../pos/pos_screen.dart';
 import '../purchases/purchases_screen.dart';
 import '../reconciliation/reconciliation_screen.dart';
@@ -400,6 +401,10 @@ class DashboardTab extends StatelessWidget {
                   PopupMenuButton<String>(
                     onSelected: (value) {
                       if (value == 'logout') onLogout();
+                      if (value == 'fleet') {
+                        Navigator.of(context).push<void>(MaterialPageRoute(builder: (_) => FleetScreen(membership: membership)));
+                        return;
+                      }
                       if (value == 'manufacturing') {
                         Navigator.of(context).push<void>(
                           MaterialPageRoute(
@@ -455,6 +460,8 @@ class DashboardTab extends StatelessWidget {
                         ),
                       ),
                       const PopupMenuDivider(),
+                      if (membership.hasPermission('expense.read'))
+                        const PopupMenuItem(value: 'fleet', child: Text('Fleet & vehicle costs')),
                       if (showManufacturing)
                         const PopupMenuItem(
                           value: 'manufacturing',

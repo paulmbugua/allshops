@@ -26,6 +26,7 @@ import {
 import { SubscriptionsService } from "./subscriptions.service.js";
 import { ReportsController } from "./reports.controller.js";
 import { ReportsService } from "./reports.service.js";
+import { FleetController } from "./fleet.controller.js";
 import { Phase4Controller } from "./phase4.controller.js";
 import { Phase4Service } from "./phase4.service.js";
 import { Phase5Controller } from "./phase5.controller.js";
@@ -89,6 +90,7 @@ import { EtimsService } from "./etims.service.js";
     ManufacturingController,
     TimekeepingController,
     HrCasesController,
+    FleetController,
     Phase4Controller,
     Phase5Controller,
     ReportsController,

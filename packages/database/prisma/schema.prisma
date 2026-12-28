@@ -339,6 +339,7 @@ enum FiscalOutboxStatus {
 }
 
 model Organization {
+  fleetVehicles FleetVehicle[]
   giftCards GiftCard[]
   clockDevices HrClockDevice[]
   overtimeRates HrOvertimeRate[]
@@ -448,6 +449,7 @@ model Organization {
 }
 
 model Branch {
+  fleetVehicles FleetVehicle[]
   disciplinaryCases DisciplineCase[]
   employeeRequests EmployeeRequest[]
   leaveCalendar LeaveCalendar?
@@ -2354,6 +2356,7 @@ model ExpenseCategory {
 }
 
 model Expense {
+  fleetEntry FleetEntry?
   id             String        @id @default(uuid()) @db.Uuid
   organizationId String        @db.Uuid
   branchId       String        @db.Uuid
@@ -3037,4 +3040,63 @@ model GiftCard {
   @@unique([organizationId, fundingRef])
   @@index([organizationId, customerId])
   @@map("gift_cards")
+}
+
+model FleetVehicle {
+  id String @id @default(uuid()) @db.Uuid
+  organizationId String @db.Uuid
+  branchId String @db.Uuid
+  plate String
+  model String
+  vin String?
+  ownership String
+  driver String?
+  fuel String
+  status String
+  acquisitionMinor Int?
+  budgetMinor Int?
+  openingKm Int
+  km Int
+  serviceKm Int?
+  serviceDate String?
+  insuranceDate String?
+  inspectionDate String?
+  permitDate String?
+  notes String?
+  revision Int @default(0)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  organization Organization @relation(fields:[organizationId], references:[id], onDelete:Cascade)
+  branch Branch @relation(fields:[branchId], references:[id], onDelete:NoAction)
+  entries FleetEntry[]
+  @@unique([organizationId,plate])
+  @@unique([organizationId,vin])
+  @@index([organizationId,branchId])
+  @@map("fleet_vehicles")
+}
+
+model FleetEntry {
+  id String @id @default(uuid()) @db.Uuid
+  vehicleId String @db.Uuid
+  expenseId String? @unique @db.Uuid
+  requestId String @unique @db.Uuid
+  requestHash String
+  method String?
+  kind String
+  date String
+  km Int?
+  previousKm Int
+  driver String?
+  vendor String?
+  reference String?
+  quantityMilli Int?
+  fullTank Boolean @default(false)
+  notes String?
+  createdBy String @db.Uuid
+  createdAt DateTime @default(now())
+  vehicle FleetVehicle @relation(fields:[vehicleId], references:[id], onDelete:Cascade)
+  expense Expense? @relation(fields:[expenseId], references:[id], onDelete:NoAction)
+  @@unique([vehicleId,reference])
+  @@index([vehicleId,date])
+  @@map("fleet_entries")
 }

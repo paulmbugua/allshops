@@ -36,7 +36,7 @@ export class SubscriptionGuard implements CanActivate {
     if (/\/reports\/[^/?]+\/export(?:\?|$)/.test(url)) return "exports";
     if (/\/purchases(?:\/|\?|$)/.test(url)) return "purchases";
     if (/\/suppliers(?:\/|\?|$)/.test(url)) return "suppliers";
-    if (/\/expenses(?:\/|\?|$)/.test(url)) return "expenses";
+    if (/\/(expenses|fleet)(?:\/|\?|$)/.test(url)) return "expenses";
     return null;
   }
 }

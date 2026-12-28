@@ -1532,6 +1532,42 @@ try {
   assert.equal((await waste()).body.id, postedWaste.body.id);
   const ingredientBalance = await prisma.inventoryBalance.findFirstOrThrow({ where: { productId: ingredientId, locationId: org.locationId } });
   assert.equal(ingredientBalance.quantity.toString(), "8.5");
+  const fleet = `/api/v1/organizations/${org.id}/fleet`;
+  const vehicleInput = {plate:"KDA 001A",model:"Toyota Hiace",branchId:org.branchId,km:100,
+    status:"ACTIVE",ownership:"OWNED",fuel:"DIESEL",driver:"Jane",budgetMinor:10000};
+  const registerCar = (token:string, branchId:string) => request(server).post(fleet).set(bearer(token)).send({...vehicleInput,branchId});
+  assert.equal((await registerCar(cashier,org.branchId)).status,403);
+  assert.equal((await registerCar(owner,foreign.branchId)).status,404);
+  const car=await registerCar(owner,org.branchId);
+  assert.equal(car.status,201,JSON.stringify(car.body));
+  const date=new Date().toISOString().slice(0,10);
+  const fuel={date,kind:"FUEL",quantityMilli:10000,amountMinor:10000,km:120,fullTank:true,paymentMethod:"MPESA",reference:"INV001"};
+  const postLog=(payload:object,attempt=key(),path=fleet,token=owner)=>request(server).post(`${path}/${car.body.id}/entries`).set(bearer(token)).set("Idempotency-Key",attempt).send(payload);
+  assert.equal((await postLog(fuel,key(),`/api/v1/organizations/${foreign.id}/fleet`,foreignOwner)).status,404);
+  const attemptFuel=key();
+  const results=await Promise.all([postLog(fuel,attemptFuel),postLog(fuel,attemptFuel)]);
+  assert.equal(results[0].status,201,JSON.stringify(results[0].body));
+  assert.equal(results[1].body.id,results[0].body.id);
+  assert.equal((await postLog(fuel)).status,409);
+  assert.equal(await prisma.expense.count({where:{organizationId:org.id,reference:"INV001"}}),1);
+  assert.equal((await postLog({...fuel,km:30,reference:"INV002"})).status,400);
+  assert.equal((await postLog({...fuel,km:220,reference:"INV002"})).status,201);
+  assert.equal((await postLog({date,kind:"SERVICE",amountMinor:3000,km:230,serviceKm:5000,reference:"GARAGE1",paymentMethod:"CASH"})).status,201);
+  const dashboard=await request(server).get(fleet).query({month:date.slice(0,7)}).set(bearer(owner));
+  const van=dashboard.body.vehicles[0];
+  assert.equal(van.spend,23000);
+  assert.equal(van.distance,130);
+  assert.equal(van.kmPerLitre,10);
+  assert.equal(van.serviceKm,5000);
+  assert.ok(van.alerts.includes("Monthly budget reached"));
+  const {branchId:unusedBranch,km:unusedKm,...vanProfile}=vehicleInput;
+  assert.equal(unusedBranch,org.branchId);
+  assert.equal(unusedKm,100);
+  const ground=(revision:number)=>request(server).patch(`${fleet}/${van.id}`).set(bearer(owner)).send({...vanProfile,status:"GROUNDED",revision});
+  assert.equal((await ground(0)).status,409);
+  assert.equal((await ground(van.revision)).status,200);
+  assert.equal((await postLog({date,kind:"TRIP",km:300,notes:"Delivery"})).status,400);
+  console.log("Fleet register, permissions, payment replay, mileage, service, budget and grounding passed.");
   console.log("POS order checks passed for scoped queues, tracked handover, held prices, stock and duplicate payment prevention.");
 
   console.log(
